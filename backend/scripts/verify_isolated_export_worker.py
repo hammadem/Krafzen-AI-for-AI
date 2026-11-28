@@ -47,7 +47,7 @@ def main():
 
     def account():
         email = "worker-qa-" + secrets.token_hex(16) + "@example.com"
-        password = "Qa!" + secrets.token_urlsafe(32)
+        password = "Qa!" + secrets.token_urlsafe(32) + "9a"
         r = requests.post(supabase+"/auth/v1/admin/users",
             headers={"apikey":role,"Authorization":"Bearer "+role},
             json={"email":email,"password":password,"email_confirm":True}, timeout=20)
@@ -103,10 +103,20 @@ def main():
                     page=context.new_page()
                     page.set_default_timeout(60000)
                     page.goto(WEB+"/logincred",wait_until="load")
+                    expect(page.get_by_role("button",name="Submit",exact=True)).to_be_enabled()
+                    observations=[]
+                    page.on("response",lambda r: observations.append((urlsplit(r.url).path,r.status))
+                        if "/auth/v1/token" in r.url or "/api/v1/payments/subscription-status" in r.url else None)
                     page.get_by_placeholder("Email",exact=True).fill(email)
                     page.get_by_placeholder("Password",exact=True).fill(password)
                     page.get_by_role("button",name="Submit",exact=True).click()
-                    page.wait_for_url("**/workspace",timeout=60000,wait_until="domcontentloaded")
+                    try:
+                        page.wait_for_url("**/workspace",timeout=60000,wait_until="domcontentloaded")
+                    except Exception:
+                        print("Login diagnostics:",urlsplit(page.url).path,observations,flush=True)
+                        print("Invalid form fields:",page.locator("input[aria-invalid=true]").count(),flush=True)
+                        raise
+                    note("Real paid-fixture login reaches workspace")
                     page.goto(WEB+"/workspace/exports",wait_until="domcontentloaded")
                     page.get_by_label("Export source project",exact=True).select_option(pid)
                     page.get_by_label("Export source job",exact=True).select_option(jid)
