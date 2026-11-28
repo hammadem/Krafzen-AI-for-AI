@@ -83,7 +83,14 @@ def main():
             assert cur.rowcount == 1, "Missing local signup subscription"
 
     def check(resp, status=200):
-        assert resp.status_code == status, f"{resp.request.method} {resp.request.url.path}: HTTP {resp.status_code}, expected {status}"
+        # All inputs and accounts in this runner are disposable local fixtures.
+        detail = ""
+        if resp.status_code != status and "/files/import-" in resp.request.url.path:
+            try:
+                detail = str(resp.json().get("detail", ""))[:240]
+            except (ValueError, AttributeError):
+                pass
+        assert resp.status_code == status, f"{resp.request.method} {resp.request.url.path}: HTTP {resp.status_code}, expected {status}; {detail}"
         return resp
 
     def pdf(resp):
