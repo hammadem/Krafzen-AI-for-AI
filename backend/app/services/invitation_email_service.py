@@ -22,6 +22,7 @@ async def send_invitation_email(invite: dict, actor_id: str) -> str:
         return "not_configured"
     if invite.get("status") != "pending":
         return "not_pending"
+    provider_message_id = None
     try:
         expires = datetime.fromisoformat(str(invite["expires_at"]))
         if expires <= datetime.now(UTC):
@@ -56,8 +57,15 @@ async def send_invitation_email(invite: dict, actor_id: str) -> str:
                          "Idempotency-Key": key},
                 json={"from": settings.INVITE_EMAIL_FROM, "to": [invite["email"]],
                       "subject": "Your KRAFZEN AI workspace invitation", "text": body})
-        if response.is_success and isinstance(response.json().get("id"), str):
-            state = "provider_accepted"
+        if response.is_success:
+            # Resend returns a UUID. Retain only its canonical identifier, never
+            # the provider response, invitation code or recipient address.
+            try:
+                provider_message_id = str(UUID(response.json()["id"]))
+            except (KeyError, TypeError, ValueError, AttributeError):
+                state = "unavailable"
+            else:
+                state = "provider_accepted"
         else:
             state = "failed"
     except Exception:
@@ -67,7 +75,8 @@ async def send_invitation_email(invite: dict, actor_id: str) -> str:
         await record_workspace_event(event_name="team.invitation_email_attempted",
             workspace_id=invite["workspace_id"], actor_user_id=actor_id,
             metadata={"invite_id": invite["id"], "email_delivery": state,
-                      "generation": invitation_generation(invite)},
+                      "generation": invitation_generation(invite),
+                      **({"provider_message_id": provider_message_id} if provider_message_id else {})},
             message="Workspace invitation email: " + state.replace("_", " ") + ".")
     except Exception:
         logger.warning("Invitation email audit unavailable")
