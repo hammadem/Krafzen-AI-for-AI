@@ -43,26 +43,30 @@ jobs:
 
           health=get("/health")
           print("HEALTH",health.status_code,health.json().get("status"),flush=True)
-          assert health.status_code==200 and health.json()["status"]=="healthy"
+          failures=[]
+          def verify(condition, label):
+              if not condition:
+                  failures.append(label)
+                  print("HOSTED FAIL: "+label,flush=True)
+          verify(health.status_code==200 and health.json().get("status")=="healthy","backend database liveness")
           ready=get("/health/ready")
           dependencies=ready.json().get("dependencies",{})
           print("READINESS",ready.status_code,json.dumps(dependencies,sort_keys=True),flush=True)
-          assert ready.status_code in (200,503)
-          assert dependencies["database"]=="ready"
-          assert dependencies["authentication"]=="ready"
-          assert dependencies["security_probe_passed"]=="ready"
+          verify(ready.status_code in (200,503),"readiness HTTP contract")
+          for k in ("database","authentication","security_probe_passed"):
+              verify(dependencies.get(k)=="ready",k)
           for k,v in dependencies.items():
-              if k.endswith("_schema"): assert v=="ready",k
+              if k.endswith("_schema"): verify(v=="ready",k)
           imports=get("/health/imports")
           print("IMPORTS",imports.status_code,json.dumps(imports.json().get("dependencies",{}),sort_keys=True),flush=True)
-          assert imports.status_code==200
-          assert get("/openapi.json").status_code==200
-          assert get("/api/v1/projects/").status_code==401
-          assert get("/api/v1/exports/").status_code==401
+          verify(imports.status_code==200,"import diagnostics endpoint")
+          verify(get("/openapi.json").status_code==200,"OpenAPI documentation")
+          verify(get("/api/v1/projects/").status_code==401,"unauthenticated project API denial")
+          verify(get("/api/v1/exports/").status_code==401,"unauthenticated export API denial")
           p=requests.options(API+"/api/v1/projects/",headers={"Origin":WEB,"Access-Control-Request-Method":"GET","Access-Control-Request-Headers":"authorization,content-type,apikey"},timeout=30)
-          assert p.headers.get("Access-Control-Allow-Origin")==WEB
-          assert {"authorization","content-type","apikey"} <= {s.strip().lower() for s in p.headers.get("Access-Control-Allow-Headers","").split(",")}
-          print("HOSTED PASS: liveness, database, auth configuration, schema security, protected API denial, CORS",flush=True)
+          verify(p.headers.get("Access-Control-Allow-Origin")==WEB,"CORS exact frontend origin")
+          verify({"authorization","content-type","apikey"} <= {s.strip().lower() for s in p.headers.get("Access-Control-Allow-Headers","").split(",")},"CORS required API headers")
+          print("HOSTED API CHECKS COMPLETE",flush=True)
           with sync_playwright() as pw:
               browser=pw.chromium.launch(headless=True)
               with browser.new_context() as context:
@@ -78,16 +82,19 @@ jobs:
                   with page.expect_response(lambda r: "/auth/v1/token" in r.url,timeout=30000) as auth:
                       page.get_by_role("button",name="Submit",exact=True).click()
                   response=auth.value
-                  assert urlsplit(response.url).hostname==AUTH_HOST,"Browser is not using the isolated QA Supabase project"
-                  assert response.status in (400,401),f"Unexpected negative-login status {response.status}"
-                  print("HOSTED PASS: real browser calls new isolated Supabase Auth and rejects nonexistent account",flush=True)
+                  print("AUTH_ENDPOINT",urlsplit(response.url).hostname,"STATUS",response.status,flush=True)
+                  verify(urlsplit(response.url).hostname==AUTH_HOST,"Browser uses the new QA Supabase project")
+                  verify(response.status in (400,401),"negative login rejection")
                   # No user account created; no email sent, no live payment, no uploads.
                   browser_result=page.evaluate("""async (url) => {
                       const response=await fetch(url,{headers:{"Content-Type":"application/json"}});
                       return {status:response.status,body:(await response.json()).status};
                   }""", API+"/health")
-                  assert browser_result=={"status":200,"body":"healthy"}
-                  print("HOSTED PASS: deployed Chromium frontend can read actual API cross-origin",flush=True)
+                  print("BROWSER_API",json.dumps(browser_result),flush=True)
+                  verify(browser_result.get("status")==200,"deployed Chromium frontend reads API cross-origin")
+                  verify(browser_result.get("body")=="healthy","database healthy from browser")
               browser.close()
           print("SCOPE: read-only hosted smoke; successful account login, email delivery, native Revit, malware scan and live billing not claimed.",flush=True)
+          print("FAILED_CHECKS",json.dumps(failures),flush=True)
+          assert not failures,"Hosted smoke detected configuration errors"
           PY
