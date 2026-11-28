@@ -20,7 +20,6 @@ from fastapi.concurrency import run_in_threadpool
 from httpx import HTTPError
 from postgrest.exceptions import APIError
 
-from app.db.queries.file_queries import create_artifact_file
 from app.db.supabase_client import db
 from app.schemas.export_contracts import ExportStatus, PipelineStage
 from app.services.activity_service import (
@@ -287,17 +286,8 @@ async def process_export_job(
             )
             return
 
-        # Register the exported artifact (records file.exported) before completing.
-        artifact = job.get("artifact")
-        if artifact and not job.get("artifact_file_id"):
-            created = await create_artifact_file(
-                {**artifact, "project_id": project_id, "job_id": job_id},
-                system_user.get("user_id"),
-            )
-            if not created:
-                raise RuntimeError("Export artifact could not be recorded")
-            job["artifact_file_id"] = created["id"]
-
+        # The real pipeline must persist the canonical artifact association.
+        # A transient artifact descriptor is not proof of a committed export.
         if not job.get("artifact_file_id"):
             raise RuntimeError("Cannot complete an export without a persisted artifact reference")
 
