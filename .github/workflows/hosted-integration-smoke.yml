@@ -1,0 +1,93 @@
+name: Hosted integration read-only smoke
+
+on:
+  push:
+    branches: ["fix/hosted-integration-smoke-20261129"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  hosted-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: |
+          python -m pip install requests==2.32.3 playwright==1.51.0
+          python -m playwright install --with-deps chromium
+      - name: Inspect real hosted API and browser, no customer data
+        run: |
+          python - <<'PY'
+          import json, secrets, time
+          from urllib.parse import urlsplit
+          import requests
+          from playwright.sync_api import sync_playwright, expect
+
+          API="https://krafzen-integration-staging.onrender.com"
+          WEB="https://krafzen-integration-ui.onrender.com"
+          AUTH_HOST="nykzdyzbjbigapnmohsn.supabase.co"
+
+          def get(path):
+              for attempt in range(3):
+                  try:
+                      r=requests.get(API+path, timeout=90, allow_redirects=False)
+                      if r.status_code not in (502,504): return r
+                  except requests.RequestException:
+                      if attempt==2: raise
+                  time.sleep(3)
+              return r
+
+          health=get("/health")
+          print("HEALTH",health.status_code,health.json().get("status"),flush=True)
+          assert health.status_code==200 and health.json()["status"]=="healthy"
+          ready=get("/health/ready")
+          dependencies=ready.json().get("dependencies",{})
+          print("READINESS",ready.status_code,json.dumps(dependencies,sort_keys=True),flush=True)
+          assert ready.status_code in (200,503)
+          assert dependencies["database"]=="ready"
+          assert dependencies["authentication"]=="ready"
+          assert dependencies["security_probe_passed"]=="ready"
+          for k,v in dependencies.items():
+              if k.endswith("_schema"): assert v=="ready",k
+          imports=get("/health/imports")
+          print("IMPORTS",imports.status_code,json.dumps(imports.json().get("dependencies",{}),sort_keys=True),flush=True)
+          assert imports.status_code==200
+          assert get("/openapi.json").status_code==200
+          assert get("/api/v1/projects/").status_code==401
+          assert get("/api/v1/exports/").status_code==401
+          p=requests.options(API+"/api/v1/projects/",headers={"Origin":WEB,"Access-Control-Request-Method":"GET","Access-Control-Request-Headers":"authorization,content-type,apikey"},timeout=30)
+          assert p.headers.get("Access-Control-Allow-Origin")==WEB
+          assert {"authorization","content-type","apikey"} <= {s.strip().lower() for s in p.headers.get("Access-Control-Allow-Headers","").split(",")}
+          print("HOSTED PASS: liveness, database, auth configuration, schema security, protected API denial, CORS",flush=True)
+          with sync_playwright() as pw:
+              browser=pw.chromium.launch(headless=True)
+              with browser.new_context() as context:
+                  page=context.new_page()
+                  page.set_default_timeout(60000)
+                  page.goto(WEB+"/workspace/projects",wait_until="domcontentloaded",timeout=120000)
+                  page.wait_for_url("**/login",timeout=60000)
+                  print("HOSTED PASS: unauthenticated protected workspace redirects to login",flush=True)
+                  page.goto(WEB+"/logincred",wait_until="load",timeout=120000)
+                  expect(page.get_by_role("button",name="Submit",exact=True)).to_be_enabled()
+                  page.get_by_placeholder("Email",exact=True).fill("hosted-negative-"+secrets.token_hex(12)+"@example.com")
+                  page.get_by_placeholder("Password",exact=True).fill("Qa!"+secrets.token_urlsafe(32)+"9a")
+                  with page.expect_response(lambda r: "/auth/v1/token" in r.url,timeout=30000) as auth:
+                      page.get_by_role("button",name="Submit",exact=True).click()
+                  response=auth.value
+                  assert urlsplit(response.url).hostname==AUTH_HOST,"Browser is not using the isolated QA Supabase project"
+                  assert response.status in (400,401),f"Unexpected negative-login status {response.status}"
+                  print("HOSTED PASS: real browser calls new isolated Supabase Auth and rejects nonexistent account",flush=True)
+                  # No user account created; no email sent, no live payment, no uploads.
+                  browser_result=page.evaluate("""async (url) => {
+                      const response=await fetch(url,{headers:{"Content-Type":"application/json"}});
+                      return {status:response.status,body:(await response.json()).status};
+                  }""", API+"/health")
+                  assert browser_result=={"status":200,"body":"healthy"}
+                  print("HOSTED PASS: deployed Chromium frontend can read actual API cross-origin",flush=True)
+              browser.close()
+          print("SCOPE: read-only hosted smoke; successful account login, email delivery, native Revit, malware scan and live billing not claimed.",flush=True)
+          PY
