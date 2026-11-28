@@ -25,3 +25,19 @@ def test_pdf_integration_and_missing_evidence():
     assert build_compliance_pdf({"id":"assessment","project_id":"project","source_file_id":"file","jurisdiction":CTX,"measurements":{},"result":report}).startswith(b"%PDF-")
     r=evaluate_multidiscipline(context=CTX,entries=[{"rule_id":rule["rule_id"],"measured":30,"adopted_edition":"2010","element_reference":"A1","applicability_confirmed":True}],source_file_id=None,source_version=None)
     assert r["counts"]["unknown"]==1
+
+
+@pytest.mark.parametrize("rule_id,valid,invalid",[
+    ("ADA-304.3.1-diameter",60,59.99),
+    ("ADA-403.3-running-slope",0,5.01),
+    ("ADA-403.3-cross-slope",100/48,2.1),
+])
+def test_reconciled_ada_rules_keep_scope_and_limits(rule_id,valid,invalid):
+    rule=next(r for r in RULES if r["rule_id"]==rule_id)
+    result=check(rule,valid)["rule_results"][0]
+    assert result["result"]=="pass"
+    assert result["evidence"]["independently_verified"] is False
+    assert result["source_url"]=="https://www.access-board.gov/ada/"
+    assert check(rule,invalid)["counts"]["fail"]==1
+    assert check(rule,valid,element_reference="")["counts"]["unknown"]==1
+    assert check(rule,None)["counts"]["unknown"]==1
