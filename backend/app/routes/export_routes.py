@@ -196,13 +196,15 @@ async def get_export_artifact_route(
         else None
     )
 
-    # Export artifacts reference export_jobs, not ordinary jobs. Verify
-    # ownership through get_export() and use the export-bound artifact record
-    # rather than the regular /files/{id}/signed-url job authorization.
+    # files.job_id references ordinary design jobs, not export_jobs. The
+    # export row owns its artifact_file_id; additionally bind project and
+    # persisted storage path to this specific export before signing.
     if export_record.get("status") != "completed":
         raise HTTPException(status_code=409, detail="Export is not completed")
     if (str(artifact.get("project_id") or "") != str(project_id)
-            or str(artifact.get("job_id") or "") != str(export_id)
+            or artifact.get("job_id") is not None
+            or artifact.get("path") != export_record.get("file_path")
+            or artifact.get("file_type") != export_record.get("format")
             or str(artifact.get("id") or "") != str(export_record.get("artifact_file_id") or "")):
         raise HTTPException(status_code=409, detail="Export artifact does not match its job")
 
@@ -216,7 +218,7 @@ async def get_export_artifact_route(
     )
     artifact_path = artifact.get("path")
     if (not isinstance(artifact_path, str)
-            or not artifact_path.startswith(expected_prefix)
+            or not artifact_path.startswith(expected_prefix + f"export_{export_id}_")
             or any(segment in ("", ".", "..") for segment in artifact_path.split("/"))
             or chr(92) in artifact_path
             or artifact.get("bucket") != bucket
