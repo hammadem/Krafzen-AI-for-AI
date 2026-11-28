@@ -37,7 +37,8 @@ def configured(monkeypatch):
 @pytest.mark.asyncio
 async def test_provider_accepted_actual_email_contract(configured, invite):
     db, client, audit = configured
-    client.post.return_value = httpx.Response(200, json={"id": "provider-id"})
+    provider_id = str(uuid4())
+    client.post.return_value = httpx.Response(200, json={"id": provider_id})
     assert await mail.send_invitation_email(invite, "owner") == "provider_accepted"
     args, kwargs = client.post.call_args
     assert args == ("https://api.resend.com/emails",)
@@ -47,6 +48,8 @@ async def test_provider_accepted_actual_email_contract(configured, invite):
     assert invite["token"] not in kwargs["headers"]["Idempotency-Key"]
     assert invite["token"] not in str(audit.call_args)
     assert audit.call_args.kwargs["metadata"]["email_delivery"] == "provider_accepted"
+    assert audit.call_args.kwargs["metadata"]["provider_message_id"] == provider_id
+    assert invite["email"] not in str(audit.call_args)
 
 
 @pytest.mark.asyncio
@@ -81,3 +84,12 @@ async def test_history_does_not_inherit_previous_invitation_outcome(configured, 
     assert result[0]["email_delivery"] == "provider_accepted"
     result = await mail.attach_email_history(invite["workspace_id"], [{**invite, "token":str(uuid4())}])
     assert result[0]["email_delivery"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("payload", [{"id": "not-a-uuid"}, {"id": None}, {}, ["unexpected"]])
+async def test_malformed_success_cannot_claim_provider_acceptance(configured, invite, payload):
+    _, client, audit = configured
+    client.post.return_value = httpx.Response(200, json=payload)
+    assert await mail.send_invitation_email(invite, "owner") == "unavailable"
+    assert "provider_message_id" not in audit.call_args.kwargs["metadata"]
