@@ -147,11 +147,13 @@ async def test_retry_preserves_requester_permission_gate():
 
 
 def _sample_export_and_artifact():
-    export = {**SAMPLE, "status": "completed", "artifact_file_id": FILE_ID}
+    filename = f"export_{EXPORT_ID}_test.dxf"
+    path = f"{USER_ID}/{PROJECT_ID}/{filename}"
+    export = {**SAMPLE, "status": "completed", "artifact_file_id": FILE_ID, "file_path": path}
     artifact = {
-        "id": FILE_ID, "project_id": PROJECT_ID, "job_id": EXPORT_ID,
-        "path": f"{USER_ID}/{PROJECT_ID}/export.dxf",
-        "bucket": "dxf-files", "name": "export.dxf",
+        "id": FILE_ID, "project_id": PROJECT_ID, "job_id": None,
+        "path": path,
+        "bucket": "dxf-files", "name": filename,
         "file_type": "dxf", "size_bytes": 256,
     }
     return export, artifact
@@ -197,6 +199,8 @@ async def test_signed_download_is_scoped_to_export_not_regular_job():
     ("bucket", "another-tenant-bucket"),
     ("project_id", "00000000-0000-0000-0000-000000000009"),
     ("job_id", "00000000-0000-0000-0000-000000000008"),
+    ("file_type", "pdf"),
+    ("path", f"{USER_ID}/{PROJECT_ID}/export_unrelated_test.dxf"),
 ])
 async def test_signed_download_rejects_unbound_or_unsafe_artifact(bad_field, bad_value):
     export, artifact = _sample_export_and_artifact()
