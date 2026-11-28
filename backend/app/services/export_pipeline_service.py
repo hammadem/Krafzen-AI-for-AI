@@ -309,7 +309,7 @@ async def run_export_generation(job: dict[str, Any]) -> dict[str, Any]:
         generation_method=generation_method,
     )
     filename = (
-        f"export_{project_id}_{datetime.now(UTC).strftime('%Y%m%d_%H%M%S')}_"
+        f"export_{job_id}_{datetime.now(UTC).strftime('%Y%m%d_%H%M%S')}_"
         f"{uuid4().hex[:12]}.{export_format}"
     )
 
@@ -333,7 +333,9 @@ async def run_export_generation(job: dict[str, Any]) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "bucket": bucket_name,
         "project_id": project_id,
-        "job_id": job_id,
+        # files.job_id references ordinary jobs; export_jobs.artifact_file_id
+        # is the canonical export association. Bind the path to the export ID.
+        "job_id": None,
         "path": storage_path,
         "file_type": export_format,
         "mime_type": storage_service._content_type_for_extension(export_format),
