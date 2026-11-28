@@ -366,7 +366,49 @@ def main():
                         with page.expect_download() as download:
                             page.get_by_role("button",name="Download filtered history (CSV)",exact=True).click()
                         assert pid in Path(download.value.path()).read_text()
-                        note("Browser queues real export and downloads persisted history CSV; dedicated worker execution not claimed")
+                        queued=requests.get(API+"/api/v1/exports/",headers=headers,timeout=20)
+                        assert queued.status_code==200
+                        matches=[row for row in queued.json() if row["project_id"]==pid and row["status"]=="queued"]
+                        assert len(matches)==1
+                        export_id=matches[0]["id"]
+                        worker_env={**env,"KRAFZEN_DEDICATED_EXPORT_WORKER":"1",
+                            "KRAFZEN_WORKER_EXPECTED_SUPABASE_URL":supabase,
+                            "CURRENT_REGION_CODE":"global","WORKER_POOL_NAME":"render-default-nodes",
+                            "KRAFZEN_EXPORT_WORKER_ENABLED":"0","KRAFZEN_EXPORT_WORKER_CONCURRENCY":"1"}
+                        worker_log=output.with_suffix(".worker.log")
+                        with worker_log.open("w") as log:
+                            worker=subprocess.Popen([sys.executable,"-m","app.export_worker"],
+                                cwd=ROOT/"backend",env=worker_env,stdout=log,stderr=subprocess.STDOUT)
+                            processes.append(worker)
+                            deadline=time.monotonic()+150
+                            while time.monotonic()<deadline:
+                                assert worker.poll() is None,"Dedicated worker exited"
+                                status=requests.get(API+"/api/v1/exports/"+export_id,headers=headers,timeout=20)
+                                assert status.status_code==200
+                                record=status.json()
+                                if record["status"] in {"completed","failed","requires_review","cancelled"}:
+                                    break
+                                time.sleep(2)
+                            assert record["status"]=="completed",record.get("error_message") or record["status"]
+                            assert record.get("artifact_file_id")
+                            artifact=requests.get(API+"/api/v1/exports/"+export_id+"/artifact",headers=headers,timeout=20)
+                            assert artifact.status_code==200
+                            url=artifact.json()["signed_url"]
+                            assert urlsplit(url).hostname in {"127.0.0.1","localhost"}
+                            downloaded=requests.get(url,timeout=20)
+                            assert downloaded.status_code==200
+                            doc=ezdxf.read(io.StringIO(downloaded.content.decode("utf-8")))
+                            assert doc.header["$INSUNITS"]==4 and len(doc.modelspace().query("LINE"))==1
+                            page.get_by_role("button",name="Refresh export statuses",exact=True).click()
+                            expect(page.get_by_text("Completed",exact=True)).to_be_visible()
+                            expect(page.get_by_role("button",name="Download",exact=True)).to_be_visible()
+                            with page.expect_response(lambda response: "/api/v1/exports/"+export_id+"/artifact" in response.url) as response:
+                                page.get_by_role("button",name="Download",exact=True).click()
+                            assert response.value.status==200
+                            worker.terminate()
+                            worker.wait(timeout=15)
+                            processes.remove(worker)
+                        note("Browser queues export; isolated standalone worker completes real DXF artifact, signed download parses and browser requests artifact")
                     else:
                         note("Browser as-built/imported export: native scanner unavailable","BLOCKED")
                     page.goto(WEB+"/workspace/members",wait_until="domcontentloaded")

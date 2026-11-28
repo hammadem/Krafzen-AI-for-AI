@@ -34,6 +34,15 @@ jobs:
           sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install -y clamav clamav-freshclam potrace tesseract-ocr tesseract-ocr-eng fonts-dejavu-core
           sudo systemctl stop clamav-freshclam || true
           sudo timeout 120 freshclam || echo "::warning::Signature refresh failed; scan availability will be tested without bypass"
+      - name: Verify real import scanner policy
+        run: |
+          clamscan --version
+          sample="$(mktemp)"
+          trap 'rm -f "$sample"' EXIT
+          printf '%s\n' 'Disposable clean acceptance fixture' > "$sample"
+          clamscan --no-summary --official-db-only=yes --fail-if-cvd-older-than=3 \
+            --max-filesize=50M --max-scansize=150M --alert-exceeds-max=yes \
+            --alert-encrypted=yes "$sample"
       - name: Start disposable Supabase
         id: local_stack
         env:

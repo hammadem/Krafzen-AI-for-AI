@@ -56,6 +56,9 @@ async def test_dxf_export_uses_generated_project_vector_and_persists_artifact(tm
     assert job["artifact_file_id"] == "file-123"
     assert job["metadata"]["stage"] == PipelineStage.ARTIFACT_STORAGE.value
     assert create.await_args.kwargs["file_data"]["size_bytes"] == len(uploaded)
+    assert create.await_args.kwargs["file_data"]["job_id"] is None
+    assert persist.await_args.args[1]["file_path"] == create.await_args.kwargs["file_data"]["path"]
+    assert persist.await_args.args[1]["file_path"].startswith(f"{USER_ID}/{PROJECT_ID}/export_{JOB_ID}_")
     assert persist.await_args.args[1]["file_path"].endswith(".dxf")
     assert not path.exists()
 
