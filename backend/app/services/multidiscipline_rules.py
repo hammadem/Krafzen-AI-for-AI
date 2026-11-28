@@ -23,6 +23,9 @@ def rule(id, family, edition, section, title, category, unit, direction, thresho
             "extra_input":extra}
 
 RULES = [
+    rule("ADA-304.3.1-diameter","ADA","2010","304.3.1","Circular turning space diameter","accessibility","in","min",60,"Circular turning-space option only; T-shaped alternative, permitted knee/toe clearances, floor slope, level changes and other conditions independently reviewed."),
+    rule("ADA-403.3-running-slope","ADA","2010","403.3","Accessible walking surface running slope","accessibility","%","max",5,"Ordinary accessible walking surface, not a ramp or curb ramp; measured absolute rise divided by horizontal run times 100. All other route conditions reviewed separately."),
+    rule("ADA-403.3-cross-slope","ADA","2010","403.3","Accessible walking surface cross slope","accessibility","%","max",100/48,"Ordinary accessible walking surface; measured absolute transverse rise divided by horizontal run times 100. The maximum ratio is 1:48, not a rounded 2.1 percent. Other route conditions reviewed separately."),
     rule("ADA-305.3-width","ADA","2010","305.3","Clear floor space width","accessibility","in","min",30,"Required unobstructed rectangular clear floor space; approach/orientation, alcove and additional requirements verified separately."),
     rule("ADA-305.3-length","ADA","2010","305.3","Clear floor space length","accessibility","in","min",48,"Required unobstructed rectangular clear floor space; approach/orientation and alcove requirements verified separately."),
     rule("ADA-308.2.1-low","ADA","2010","308.2.1","Lowest unobstructed adult forward reach","accessibility","in","min",15,"Adult forward reach, unobstructed; no special exception or alternative reach condition."),
