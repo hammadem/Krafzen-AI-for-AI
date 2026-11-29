@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import {toast} from "react-toastify";
 import Link from "next/link";
 import { useAuth } from "@/context/AuthContext";
 import { createClient } from "@/lib/supabase/supabaseClient";
@@ -49,8 +50,9 @@ export default function WorkspaceSettingsPage() {
             const {data,error:authError}=await createClient().auth.updateUser(updates,{emailRedirectTo:window.location.origin+"/auth/callback"});
             if(authError||!data.user)throw Error(authError?.message||"Account update not confirmed");
             setPassword("");setConfirm("");
-            setNotice(changedEmail?"Profile updated. Follow the confirmation instructions sent by your authentication provider to finish changing your email.":"Profile changes saved.");
-        }catch(reason){setError(reason instanceof Error?reason.message:"Account update failed.");}
+            const message=changedEmail?"Profile updated. Follow the confirmation instructions sent by your authentication provider to finish changing your email.":"Profile changes saved.";
+            setNotice(message);toast.success(message);
+        }catch(reason){const message=reason instanceof Error?reason.message:"Account update failed.";setError(message);toast.error(message);}
         finally{setSaving(false);}
     }
     if(!user)return <p role="status" className="p-6">Loading account…</p>;
