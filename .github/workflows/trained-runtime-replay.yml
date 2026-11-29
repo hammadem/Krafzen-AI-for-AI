@@ -56,7 +56,22 @@ jobs:
           const dir=process.env.RUNNER_TEMP;
           const read=p=>JSON.parse(fs.readFileSync(p,"utf8"));
           const model=read("frontend/lib/models/cad_symbol_model.json");
-          assert.deepEqual(read(path.join(dir,"symbol/cad_symbol_model.json")),model,"Retrained weights do not match committed browser model");
+          const retrained=read(path.join(dir,"symbol/cad_symbol_model.json"));
+          const {weights:w1,bias:b1,...meta1}=retrained;
+          const {weights:w2,bias:b2,...meta2}=model;
+          assert.deepEqual(meta1,meta2);
+          assert.equal(w1.length,w2.length);
+          assert.equal(b1.length,b2.length);
+          const diffs=b1.map((v,i)=>Math.abs(v-b2[i]));
+          for(let i=0;i<w1.length;i++){
+            assert.equal(w1[i].length,w2[i].length);
+            diffs.push(...w1[i].map((v,j)=>Math.abs(v-w2[i][j])));
+          }
+          const maxWeightDelta=Math.max(...diffs);
+          // Different V8 versions can differ at the last floating-point bits.
+          // Require numerical parity, then exact runtime classification parity.
+          assert.ok(maxWeightDelta<=1e-12,"Retrained parameter deviation exceeds tolerance");
+          console.log("CAD PARAMETER PARITY max absolute delta:",maxWeightDelta);
           const {classifyCadSymbol}=require(path.join(dir,"browser/cadSymbolInference.js"));
           const rows=fs.readFileSync(path.join(dir,"symbol/cad_symbol_dataset.jsonl"),"utf8").trim().split("\n").map(JSON.parse).filter(r=>r.split==="test");
           const perClass=model.labels.map(label=>({label,total:0,correct:0,unknown:0,incorrect:0}));
@@ -74,7 +89,7 @@ jobs:
           assert.throws(()=>classifyCadSymbol([0]));
           assert.throws(()=>classifyCadSymbol(Array(576).fill(NaN)));
           assert.throws(()=>classifyCadSymbol(Array(576).fill(2)));
-          fs.writeFileSync(path.join(dir,"symbol/runtime_replay.json"),JSON.stringify({scope:"Synthetic generated holdout, not independent real-world validation",perClass,sums},null,2));
+          fs.writeFileSync(path.join(dir,"symbol/runtime_replay.json"),JSON.stringify({scope:"Synthetic generated holdout, not independent real-world validation",perClass,sums,maxWeightDelta},null,2));
           console.log("CAD RUNTIME PASS:",JSON.stringify({perClass,sums}));
           JS
       - uses: actions/upload-artifact@v4
