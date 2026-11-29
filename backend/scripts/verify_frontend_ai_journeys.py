@@ -147,6 +147,33 @@ def main():
                     for title in ("Experimental AEC language model","Swiss Dwellings polygon model"):
                         expect(page.locator("article").filter(has=page.get_by_role("heading",name=title,exact=True))).to_contain_text("Runtime not enabled")
                     note("Model evidence distinguishes raw accuracy, accepted coverage, weak class and disabled experiments")
+                    page.goto(WEB+"/workspace/settings",wait_until="domcontentloaded")
+                    expect(page.get_by_text("Account Profile",exact=True)).to_be_visible(timeout=60000)
+                    expect(page.get_by_role("link",name="Open notification preferences",exact=True)).to_have_attribute("href","/workspace/notifications")
+                    expect(page.get_by_role("link",name="Import CAD / Revit IFC",exact=True)).to_have_attribute("href","/workspace/imports")
+                    expect(page.get_by_role("button",name="Connect",exact=True)).to_have_count(0)
+                    page.get_by_label("First Name",exact=True).fill("Journey")
+                    page.get_by_label("Last Name",exact=True).fill("Verified")
+                    page.get_by_role("button",name="Save Profile Changes",exact=True).click()
+                    with psycopg2.connect(dsn) as con,con.cursor() as cur:
+                        import time
+                        for _ in range(40):
+                            cur.execute("select raw_user_meta_data->>'firstname',raw_user_meta_data->>'lastname' from auth.users where email=%s",(paid[0],))
+                            if cur.fetchone()==("Journey","Verified"):break
+                            time.sleep(.25)
+                        else:raise AssertionError("Profile update not persisted in real Auth")
+                    page.reload(wait_until="domcontentloaded")
+                    expect(page.get_by_label("First Name",exact=True)).to_have_value("Journey",timeout=60000)
+                    expect(page.get_by_label("Last Name",exact=True)).to_have_value("Verified")
+                    note("Real account profile update persists and unsupported settings controls are absent")
+                    page.goto(WEB+"/workspace/id",wait_until="domcontentloaded")
+                    page.wait_for_url("**/workspace/projects",timeout=60000)
+                    expect(page.get_by_role("heading",name="Your Projects",exact=True)).to_be_visible()
+                    note("Incomplete project editor URL redirects to real project catalog")
+                    page.goto(WEB+"/workspace/templates",wait_until="domcontentloaded")
+                    expect(page.get_by_role("heading",name="Template catalog unavailable",exact=True)).to_be_visible()
+                    expect(page.get_by_role("link",name="Open CAD Room",exact=True)).to_have_attribute("href","/workspace/cad")
+                    note("Unimplemented template catalog presents honest state and functioning route")
                     page.set_viewport_size({"width":390,"height":844})
                     page.get_by_role("button",name="Open menu",exact=True).click()
                     expect(page.get_by_role("link",name="Projects",exact=True)).to_be_visible()
