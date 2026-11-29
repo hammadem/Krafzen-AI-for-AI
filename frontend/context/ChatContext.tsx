@@ -218,7 +218,7 @@ const SecureChatProviderInternal = ({ children }: { children: ReactNode }) => {
             }));
             if (generation === epoch.current && currentIdentity.current === identity) useChatStore.getState().prependMessages(activeSessionId, storeMessages, res.has_more, res.next_cursor);
         } catch (err) {
-            console.error("Failed to load older messages:", err);
+            if(generation===epoch.current&&currentIdentity.current===identity)reportError("Could not load older messages. Try again.");
         }
     };
 
@@ -345,7 +345,7 @@ const SecureChatProviderInternal = ({ children }: { children: ReactNode }) => {
             await deleteChatSession(id, token);
             if (currentIdentity.current === identity) removeSession(id);
         } catch (error) {
-            console.error("Failed to delete session:", error);
+            if(currentIdentity.current===identity)reportError(error instanceof Error?error.message:"Could not delete saved design.");
         }
     };
 
@@ -355,7 +355,7 @@ const SecureChatProviderInternal = ({ children }: { children: ReactNode }) => {
             await submitMessageFeedback(messageId, reaction, reason, user.access_token);
             setMessageFeedback(activeSessionId, messageId, { reaction, reason });
         } catch (err) {
-            console.error("Failed to submit feedback:", err);
+            if(currentIdentity.current===identity)reportError(err instanceof Error?err.message:"Could not save feedback.");
         }
     };
 
