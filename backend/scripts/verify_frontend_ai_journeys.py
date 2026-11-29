@@ -102,6 +102,75 @@ def main():
                     expect(page.get_by_text("No reliable suggestion · advisory only",exact=True)).to_be_visible()
                     assert errors==before
                     note("Real trained server intent: positive BIM classification and OOD abstention")
+                    expect(page.get_by_role("button",name="Previous image version")).to_be_disabled()
+                    expect(page.get_by_role("button",name="Next image version")).to_be_disabled()
+                    expect(page.get_by_role("button",name="Zoom in")).to_be_disabled()
+                    expect(page.get_by_role("link",name="Open IFC 3D viewer")).to_have_attribute("href","/workspace/models")
+                    expect(page.get_by_role("button",name="ADA turning radius")).to_have_count(0)
+                    expect(page.get_by_role("button",name="RVT",exact=True)).to_have_count(0)
+                    page.get_by_role("button",name="Drawing layer information").click()
+                    expect(page.get_by_text("Generated images contain pixels",exact=False)).to_be_visible()
+                    page.get_by_role("button",name="Share",exact=True).click()
+                    expect(page.get_by_role("dialog").get_by_text("A copied browser URL does not grant another account access.",exact=False)).to_be_visible()
+                    expect(page.get_by_role("link",name="Manage members",exact=True)).to_have_attribute("href","/workspace/members")
+                    page.keyboard.press("Escape")
+                    page.get_by_role("button",name="Open review workflows").click()
+                    expect(page.get_by_role("link",name="Open drawing reviews and redlines")).to_have_attribute("href","/workspace/reviews")
+                    page.get_by_role("button",name="Close review workflows").click()
+                    note("Editor empty-state guards, truthful layers, native IFC navigation and authorized collaboration links")
+                    page.get_by_role("button",name="New design",exact=True).click()
+                    expect(page.locator(".ci-title").filter(has_text="New design")).to_be_visible()
+                    page.get_by_role("button",name="Chat view").click()
+                    prompt.fill("/reference IFC walls")
+                    with page.expect_response(lambda r: "/api/v1/chat/reference" in r.url and r.status==200) as answer:
+                        prompt.press("Enter")
+                    payload=answer.value.json()
+                    assert payload["mode"]=="local_approved_reference_retrieval" and payload["references"]
+                    sid=payload["session_id"]
+                    expect(page.get_by_text(payload["validated_response"],exact=True).first).to_be_visible()
+                    page.reload(wait_until="domcontentloaded")
+                    expect(page.locator(".ci-title").filter(has_text="/reference IFC walls")).to_be_visible(timeout=60000)
+                    page.get_by_role("button",name="Chat view").click()
+                    expect(page.get_by_text(payload["validated_response"],exact=True).first).to_be_visible()
+                    note("Actual approved-reference response persists through reload without paid generation")
+                    # Trusted synthetic display-only rasters are seeded in the disposable
+                    # local database, not uploaded and not represented as AI outputs.
+                    import base64
+                    images=[]
+                    for color in ("white","black"):
+                        im=Image.new("RGB",(24,24),color)
+                        buf=io.BytesIO();im.save(buf,format="PNG")
+                        images.append("data:image/png;base64,"+base64.b64encode(buf.getvalue()).decode("ascii"))
+                    with psycopg2.connect(dsn) as con,con.cursor() as cur:
+                        for i,src in enumerate(images):
+                            cur.execute("insert into public.chat_messages(session_id,role,content,image_url,created_at) values (%s,'assistant',%s,%s,now()+%s*interval '1 second')",(sid,"Synthetic display fixture "+str(i+1),src,i))
+                    page.reload(wait_until="domcontentloaded")
+                    preview=page.get_by_alt_text("Generated raster design preview",exact=True)
+                    expect(preview).to_have_attribute("src",images[1],timeout=60000)
+                    page.get_by_role("button",name="Previous image version").click()
+                    expect(preview).to_have_attribute("src",images[0])
+                    page.get_by_role("button",name="Next image version").click()
+                    expect(preview).to_have_attribute("src",images[1])
+                    page.get_by_role("button",name="Zoom in").click()
+                    expect(page.locator(".zoom-val")).to_have_text("125%")
+                    assert preview.evaluate("(el)=>el.style.transform")=="scale(1.25)"
+                    page.get_by_role("button",name="Zoom out").click()
+                    expect(page.locator(".zoom-val")).to_have_text("100%")
+                    page.get_by_role("button",name="Saved message details").click()
+                    expect(page.get_by_role("heading",name="Saved design message")).to_be_visible()
+                    expect(page.get_by_text("Synthetic display fixture 2",exact=True).first).to_be_visible()
+                    expect(page.get_by_text("ENTITIES: 24",exact=True)).to_have_count(0)
+                    note("Real persisted image history, zoom and message details; synthetic display-only fixture, not AI generation")
+                    page.get_by_label("Search designs",exact=True).fill("nonexistent fixture")
+                    expect(page.get_by_text("No matching designs",exact=True)).to_be_visible()
+                    page.get_by_label("Search designs",exact=True).fill("")
+                    page.once("dialog",lambda dialog: dialog.accept())
+                    page.get_by_role("button",name="Delete session",exact=True).click()
+                    expect(page.get_by_text("No saved designs",exact=True)).to_be_visible(timeout=60000)
+                    with psycopg2.connect(dsn) as con,con.cursor() as cur:
+                        cur.execute("select count(*) from public.chat_sessions where id=%s",(sid,))
+                        assert cur.fetchone()[0]==0
+                    note("Editor search and confirmed deletion persist to actual database")
                     routes={"projects":"Your Projects","archive":"Archive","activity":"Activity",
                         "field":"Field inspections","exports":"Exports","members":"Members",
                         "notifications":"Notifications","billings":"Billing & subscription",
