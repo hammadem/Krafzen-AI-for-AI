@@ -18,7 +18,6 @@ import { loginCredSchema } from "@/lib/validation";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/supabaseClient";
 import { toast } from "react-toastify";
-import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
 
@@ -31,7 +30,6 @@ export default function LoginWithCred() {
             password: "",
         },
     });
-    const router = useRouter();
     const [loading, setLoading] = useState(false);
     const [hydrated, setHydrated] = useState(false);
     useEffect(() => setHydrated(true), []);
@@ -57,8 +55,9 @@ export default function LoginWithCred() {
                 toast.error("No authenticated session returned");
                 return;
             }
-            // The AuthProvider owns session state; avoid racing its navigation.
-            router.replace("/auth/callback");
+            // Start a fresh document with the persisted authenticated session.
+            // Client layout redirects and router prefetch must not race login.
+            window.location.replace("/auth/callback");
         } catch (err) {
             console.log(err);
             toast.error("Server Error");
