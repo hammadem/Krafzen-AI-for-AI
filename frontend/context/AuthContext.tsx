@@ -4,6 +4,7 @@ import type { Session, AuthChangeEvent } from "@supabase/supabase-js";
 import { getApiBaseUrl } from "@/lib/api/utils";
 import { clearCache } from "@/lib/api/cache";
 import { authLinkError } from "@/lib/auth/emailLinks";
+import { ACCESS_CHECK_TIMEOUT_MS } from "@/lib/auth/postLogin";
 
 interface AuthContextType {
   user: User | null; // ← from your global types
@@ -131,7 +132,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         try {
           const response = await fetch(`${getApiBaseUrl()}/api/v1/payments/subscription-status`, {
             headers: { Authorization: `Bearer ${token}` }, cache: "no-store",
-            signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
+            signal: AbortSignal.any([controller.signal, AbortSignal.timeout(ACCESS_CHECK_TIMEOUT_MS)]),
           });
           if (!response.ok) throw new Error("Account access could not be verified.");
           const data = await response.json();
@@ -181,6 +182,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       const res = await fetch(`${getApiBaseUrl()}/api/v1/payments/subscription-status`, {
         headers: { Authorization: `Bearer ${currentSession.access_token}` },
         cache: "no-store",
+        signal: AbortSignal.timeout(ACCESS_CHECK_TIMEOUT_MS),
       });
       if (!res.ok) return false;
       const data = await res.json();
