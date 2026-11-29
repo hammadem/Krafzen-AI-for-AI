@@ -72,10 +72,12 @@ jobs:
               with browser.new_context() as context:
                   page=context.new_page()
                   page.set_default_timeout(60000)
+                  outbound=[]
+                  page.on("request", lambda req: outbound.append(urlsplit(req.url).hostname))
                   page.goto(WEB+"/workspace/projects",wait_until="domcontentloaded",timeout=120000)
                   page.wait_for_url("**/login",timeout=60000)
                   print("HOSTED PASS: unauthenticated protected workspace redirects to login",flush=True)
-                  page.goto(WEB+"/logincred",wait_until="load",timeout=120000)
+                  page.goto(WEB+"/logincred",wait_until="domcontentloaded",timeout=120000)
                   expect(page.get_by_role("button",name="Submit",exact=True)).to_be_enabled()
                   page.get_by_placeholder("Email",exact=True).fill("hosted-negative-"+secrets.token_hex(12)+"@example.com")
                   page.get_by_placeholder("Password",exact=True).fill("Qa!"+secrets.token_urlsafe(32)+"9a")
@@ -91,6 +93,7 @@ jobs:
                       return {status:response.status,body:(await response.json()).status};
                   }""", API+"/health")
                   print("BROWSER_API",json.dumps(browser_result),flush=True)
+                  verify(not any(h in {"www.googletagmanager.com","assets.endorsely.com"} for h in outbound),"No default third-party analytics requests")
                   verify(browser_result.get("status")==200,"deployed Chromium frontend reads API cross-origin")
                   verify(browser_result.get("body")=="healthy","database healthy from browser")
               browser.close()
