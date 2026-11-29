@@ -118,7 +118,8 @@ export default function WorkspaceLayout() {
     messages, 
     sessions, 
     currentSessionId, 
-    isLoading, 
+    isLoading,
+    isLoadingMessages,
     inputValue, 
     setInputValue, 
     setCurrentSessionId, 
@@ -138,6 +139,11 @@ export default function WorkspaceLayout() {
   const [designSearch, setDesignSearch] = useState('');
   const filteredSessions = sessions.filter(s => s.title.toLowerCase().includes(designSearch.trim().toLowerCase()));
   const [isRecording, setIsRecording] = useState(false);
+  const [transcribing,setTranscribing]=useState(false);
+  const micStream=useRef<MediaStream|null>(null);
+  const micEpoch=useRef(0);
+  const micBusy=useRef(false);
+  useEffect(()=>{return()=>{micEpoch.current++;const r=mediaRecorderRef.current;if(r&&r.state!=="inactive"){r.onstop=null;r.stop();}micStream.current?.getTracks().forEach(t=>t.stop());};},[user?.userId,currentSessionId]);
   const [showAccountMenu, setShowAccountMenu] = useState(false);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [isCommentSidebarOpen, setIsCommentSidebarOpen] = useState(false);
@@ -211,6 +217,7 @@ export default function WorkspaceLayout() {
     setSelectedMessageId(null);
     setZoom(100);setActionError("");
   }, [messages.length, currentSessionId]);
+  useEffect(()=>{setIsRecording(false);setTranscribing(false);},[user?.userId,currentSessionId]);
 
   const handleDownloadMessageImage = async (imageUrl: string) => {
       try { await downloadRasterImage(imageUrl); }
@@ -228,40 +235,36 @@ export default function WorkspaceLayout() {
     return () => document.removeEventListener('mousedown', handler);
   }, [showAccountMenu]);
 
-  const handleMicClick = async () => {
-    if (isRecording) {
-      mediaRecorderRef.current?.stop();
-      setIsRecording(false);
-    } else {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        const recorder = new MediaRecorder(stream);
-        mediaRecorderRef.current = recorder;
-        chunksRef.current = [];
-        recorder.ondataavailable = (e) => { if (e.data.size > 0) chunksRef.current.push(e.data); };
-        recorder.onstop = async () => {
-          const blob = new Blob(chunksRef.current, { type: recorder.mimeType || 'audio/webm' });
-          try {
-            setInputValue("Transcribing...");
-            const token = session?.access_token;
-            if (token) {
-               const { transcribeAudio } = await import("@/lib/api/chat");
-               const text = await transcribeAudio(blob, token);
-               setInputValue(text);
-            }
-          } catch (error) {
-            console.error("Transcription error:", error);
-            setInputValue("Error transcribing audio.");
-          }
-          stream.getTracks().forEach(track => track.stop());
-        };
-        recorder.start();
-        setIsRecording(true);
-      } catch (err) {
-        console.error("Error accessing microphone:", err);
-        alert("Could not access microphone.");
-      }
-    }
+  const handleMicClick=async()=>{
+    if(isRecording){if(mediaRecorderRef.current?.state==="recording")mediaRecorderRef.current.stop();setIsRecording(false);return;}
+    if(transcribing||micBusy.current||!session?.access_token)return;
+    if(!navigator.mediaDevices?.getUserMedia||typeof MediaRecorder==="undefined"){setActionError("Voice recording is unavailable in this browser.");return;}
+    micBusy.current=true;setActionError("");
+    const epoch=micEpoch.current;
+    let stream:MediaStream|undefined;
+    try{
+      stream=await navigator.mediaDevices.getUserMedia({audio:true});
+      if(epoch!==micEpoch.current){stream.getTracks().forEach(t=>t.stop());return;}
+      micStream.current=stream;
+      const recorder=new MediaRecorder(stream);
+      mediaRecorderRef.current=recorder;chunksRef.current=[];
+      recorder.ondataavailable=e=>{if(e.data.size>0)chunksRef.current.push(e.data);};
+      recorder.onstop=async()=>{
+        stream?.getTracks().forEach(t=>t.stop());
+        if(epoch!==micEpoch.current)return;
+        setIsRecording(false);setTranscribing(true);
+        try{
+          const blob=new Blob(chunksRef.current,{type:recorder.mimeType||"audio/webm"});
+          if(!blob.size)throw Error("No audio recorded.");
+          const {transcribeAudio}=await import("@/lib/api/chat");
+          const text=await transcribeAudio(blob,session.access_token);
+          if(epoch===micEpoch.current)setInputValue(text);
+        }catch(e){if(epoch===micEpoch.current)setActionError(e instanceof Error?e.message:"Transcription failed.");}
+        finally{if(epoch===micEpoch.current)setTranscribing(false);}
+      };
+      recorder.start();setIsRecording(true);
+    }catch(e){stream?.getTracks().forEach(t=>t.stop());setActionError("Could not access microphone. Check browser permissions.");}
+    finally{micBusy.current=false;}
   };
 
   useEffect(() => {
@@ -1233,7 +1236,7 @@ export default function WorkspaceLayout() {
         className="workspace-prompt-bar" 
         id="promptBar" 
         role="form" 
-        onSubmit={(e) => { e.preventDefault(); handleSendMessage(selectedMsg?.imageUrl || undefined); }}
+        onSubmit={(e) => { e.preventDefault(); if(!isLoading&&!isLoadingMessages&&!transcribing&&!isRecording) handleSendMessage(selectedMsg?.imageUrl || undefined); }}
       >
         <div className="flex items-center gap-2 mb-2 px-1">
           <span className="text-[10px] text-gray-500 uppercase tracking-wider font-semibold">Jurisdiction</span>
@@ -1260,7 +1263,8 @@ export default function WorkspaceLayout() {
             placeholder="Describe a design, or type /reference IFC walls to search references" 
             value={inputValue}
             onChange={(e) => setInputValue(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if(!isLoading) handleSendMessage(selectedMsg?.imageUrl || undefined); } }}
+            disabled={transcribing||isLoadingMessages}
+            onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if(!isLoading&&!isLoadingMessages&&!transcribing&&!isRecording) handleSendMessage(selectedMsg?.imageUrl || undefined); } }}
           />
 
           <div className="workspace-prompt-actions">
@@ -1268,7 +1272,9 @@ export default function WorkspaceLayout() {
               type="button" 
               className={`workspace-mic-btn ${isRecording ? 'recording' : ''}`} 
               onClick={handleMicClick}
-              title="Voice input"
+              disabled={transcribing||isLoadingMessages}
+              aria-label={isRecording?'Stop voice recording':'Voice input'}
+              title={transcribing?'Transcribing…':isRecording?'Stop voice recording':'Voice input'}
             >
               <Mic className="w-4 h-4" />
             </button>
@@ -1276,7 +1282,7 @@ export default function WorkspaceLayout() {
               type="submit" 
               className="workspace-send-btn" 
               title="Send"
-              disabled={!inputValue.trim() || isLoading}
+              disabled={!inputValue.trim() || isLoading || isLoadingMessages || transcribing || isRecording}
             >
               <Send className="w-4 h-4" />
             </button>
