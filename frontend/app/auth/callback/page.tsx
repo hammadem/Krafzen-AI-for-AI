@@ -9,6 +9,8 @@ import { authLinkError } from "@/lib/auth/emailLinks";
 export default function AuthCallbackPage() {
     const router = useRouter();
     const [error, setError] = useState("");
+    const [attempt, setAttempt] = useState(0);
+    const [signingOut, setSigningOut] = useState(false);
     useEffect(() => {
         let active = true;
         async function complete() {
@@ -34,16 +36,26 @@ export default function AuthCallbackPage() {
         }
         void complete();
         return () => { active = false; };
-    }, [router]);
+    }, [router, attempt]);
     return (
         <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-black px-6 text-center text-white">
             {error ? <>
                 <p role="alert">{error}</p>
-                <Link href="/logincred" className="rounded bg-emerald-400 px-4 py-2 font-semibold text-black">Sign in with email</Link>
+                <button type="button" onClick={() => { setError(""); setAttempt(n => n + 1); }} className="rounded bg-emerald-400 px-4 py-2 font-semibold text-black">Retry account verification</button>
+                <button type="button" disabled={signingOut} onClick={async () => {
+                    setSigningOut(true);
+                    try {
+                        const {error: logoutError} = await createClient().auth.signOut({scope:"local"});
+                        if (logoutError) throw logoutError;
+                        window.location.replace("/logincred");
+                    } catch {
+                        setError("Could not clear the current session. Retry sign out.");
+                        setSigningOut(false);
+                    }
+                }} className="underline">{signingOut ? "Signing out…" : "Sign out and sign in again"}</button>
                 <Link href="/resend-verification" className="underline">Request a new verification email</Link>
                 <Link href="/forgot" className="underline">Request a password reset</Link>
-                <Link href="/login" className="underline">Back to sign in</Link>
-            </> : <p role="status">Verifying account access…</p>}
+            </> : <p role="status">Verifying account access… The staging server may be starting.</p>}
         </div>
     );
 }

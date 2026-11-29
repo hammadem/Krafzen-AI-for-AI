@@ -155,16 +155,17 @@ def main():
                     expect(page.get_by_role("button",name="Submit",exact=True)).to_be_enabled()
                     page.get_by_placeholder("Email",exact=True).fill(email)
                     page.get_by_placeholder("Password",exact=True).fill(password)
-                    with page.expect_response(lambda r: "/api/v1/payments/subscription-status" in r.url and r.status==200) as access:
-                        with page.expect_response(lambda r: "/auth/v1/token" in r.url and r.status==200):
-                            page.get_by_role("button",name="Submit",exact=True).click()
-                    assert access.value.json()["balance"]["can_access_workspace"] is True
-                    # The authenticated protected deep link is the worker test's
-                    # entry point. No cookies, JWTs or frontend state are injected.
-                    # Automatic login navigation is tested in customer acceptance.
+                    with page.expect_response(lambda r: "/auth/v1/token" in r.url and r.status==200):
+                        page.get_by_role("button",name="Submit",exact=True).click()
+                    # Navigation destroys the old document's response body handle.
+                    # Require the real browser redirect, then independently read
+                    # the persisted server entitlement with the same account.
+                    page.wait_for_url("**/workspace",timeout=120000,wait_until="domcontentloaded")
+                    assert check(requests.get(API+"/api/v1/payments/subscription-status",
+                        headers=browser_headers,timeout=20))["balance"]["can_access_workspace"] is True
                     page.goto(WEB+"/workspace/exports",wait_until="domcontentloaded")
                     expect(page.get_by_label("Export source project",exact=True)).to_be_visible()
-                    note("Real credential form and paid-status check; authenticated protected export deep link")
+                    note("Real credential form, automatic workspace redirect, and verified paid-status check")
                     page.get_by_label("Export source project",exact=True).select_option(pid)
                     page.get_by_label("Export source job",exact=True).select_option(jid)
                     page.get_by_label("Export source drawing",exact=True).select_option(fid)

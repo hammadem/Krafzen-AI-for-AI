@@ -2,7 +2,7 @@
 import Link from "next/link";
 import {useApiResource} from "@/hooks/useApiResource";
 import {getAecModelRegistry} from "@/lib/api/api";
-type Model={name:string;mode:string;runtime_available:boolean;training_count?:number;evaluation_count?:number;correct?:number;baseline_correct?:number;scope:string;workspace_path?:string;workflow_run?:string;artifact?:string;artifact_retention_days?:number;source_sha256?:string};
+type Model={name:string;mode:string;runtime_available:boolean;training_count?:number;evaluation_count?:number;correct?:number;baseline_correct?:number;accepted_count?:number;accepted_correct?:number;class_results?:{label:string;correct:number;total:number}[];scope:string;workspace_path?:string;workflow_run?:string;artifact?:string;artifact_retention_days?:number;source_sha256?:string};
 type Source={name:string;url:string;license:string;commercial_use:string;format:string;category:string;processing:string;training_use:string;version:string};
 type Reference={dataset_id:string;title:string;schema:string;source_url:string;sha256:string;license:string};
 type Registry={reference_count:number;references:Reference[];datasets:Source[];models:Model[];scope:string};
@@ -26,6 +26,8 @@ export default function AiKnowledge(){
  <p className="text-xs text-slate-400">{m.mode.replaceAll("_"," ")}</p>
  {m.training_count!==undefined&&<p>Training: {m.training_count} · Evaluation: {m.evaluation_count} · Correct: {m.correct}/{m.evaluation_count}</p>}
  {m.baseline_correct!==undefined&&<p>Baseline: {m.baseline_correct}/{m.evaluation_count}</p>}
+ {m.accepted_count!==undefined&&<div className="text-sm space-y-1"><p>Raw top-choice accuracy: {m.correct}/{m.evaluation_count}</p><p>Confidence threshold accepted: {m.accepted_count}/{m.evaluation_count}; correct among accepted: {m.accepted_correct}/{m.accepted_count}. Remaining crops were abstentions on this synthetic holdout.</p><p className="text-amber-200">Not validated on independent real-world drawings.</p></div>}
+ {m.class_results&&<details className="text-sm"><summary>Per-class raw evaluation results</summary>{m.class_results.map(c=><p key={c.label}>{c.label.replaceAll("_"," ")}: {c.correct}/{c.total}</p>)}</details>}
  <p className="text-sm">{m.scope}</p>
  {m.workspace_path&&<Link className="underline" href={m.workspace_path}>Open workflow</Link>}
  {m.workflow_run&&<a className="block underline" href={m.workflow_run} target="_blank" rel="noreferrer">Training run evidence</a>}

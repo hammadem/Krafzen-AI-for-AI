@@ -18,7 +18,7 @@ const jetbrainsMono = JetBrains_Mono({
 
 export const metadata: Metadata = {
   title: "Krafzen AI — Reimagine Design with AI-Powered Precision",
-  description: "Voice-to-CAD AI that converts spoken design briefs into production-ready DWG, DXF, and Revit drawings.",
+  description: "AI-assisted CAD and BIM design workflows with reviewable DXF and IFC outputs.",
   icons: {
     icon: "/icon.svg",
   },
@@ -29,7 +29,7 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const isProduction = process.env.NODE_ENV === "production";
+  const analyticsEnabled = process.env.NODE_ENV === "production" && process.env.NEXT_PUBLIC_ENABLE_ANALYTICS === "true";
 
   return (
     <html lang="en" suppressHydrationWarning>
@@ -37,7 +37,7 @@ export default function RootLayout({
         className={`${outfit.variable} ${jetbrainsMono.variable} antialiased`}
         suppressHydrationWarning
       >
-        {isProduction && (
+        {analyticsEnabled && (
           <>
             <Script
               async

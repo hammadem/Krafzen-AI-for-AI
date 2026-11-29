@@ -23,7 +23,7 @@ export default function SymbolCropPreview(){
  }
  return <section className="rounded-xl border border-white/10 p-4 space-y-2 text-sm">
  <h2 className="font-semibold">Experimental CAD symbol crop</h2>
- <p className="text-xs text-slate-400">Select one tightly isolated, near-upright dark-on-light symbol with some white margin. This synthetic-trained model runs entirely in your browser; no upload, persistence or automatic redline. Real drawing accuracy is unverified. Do not use the result as engineering evidence.</p>
+ <p className="text-xs text-slate-400">Select one tightly isolated, near-upright dark-on-light symbol with some white margin. This synthetic-trained model runs entirely in your browser; no upload, persistence or automatic redline. Real drawing accuracy is unverified. Annotation arrows performed poorly in synthetic evaluation; do not rely on this model to recognize them. Do not use the result as engineering evidence.</p>
  <label className="block">Symbol crop <input type="file" accept="image/png,image/jpeg,image/webp" disabled={busy} onChange={e=>{const file=e.target.files?.[0]||null;e.currentTarget.value="";void inspect(file);}} className="block"/></label>
  {busy&&<p role="status">Classifying locally…</p>}
  {error&&<p role="alert" className="text-red-300">{error}</p>}

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { assertProviderEnabled } from "@/lib/auth/oauthProviders";
-import { destinationFromAccess, getPostLoginDestination } from "@/lib/auth/postLogin";
+import { ACCESS_CHECK_TIMEOUT_MS, destinationFromAccess, getPostLoginDestination } from "@/lib/auth/postLogin";
 
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
@@ -17,6 +17,9 @@ describe("verified authentication routing", () => {
         await expect(getPostLoginDestination("fixture-token")).rejects.toThrow("incomplete");
         request.mockResolvedValueOnce({ok:false});
         await expect(getPostLoginDestination("fixture-token")).rejects.toThrow("verify");
+    });
+    it("allows a bounded cold-start verification window", () => {
+        expect(ACCESS_CHECK_TIMEOUT_MS).toBe(90000);
     });
     it("routes real verified paid and unpaid response shapes", async () => {
         vi.stubEnv("NEXT_PUBLIC_API_URL","https://api.example.test");
