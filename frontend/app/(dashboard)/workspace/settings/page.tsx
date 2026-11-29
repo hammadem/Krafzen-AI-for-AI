@@ -23,8 +23,8 @@ export default function WorkspaceSettingsPage() {
     const [error,setError]=useState("");
     useEffect(()=>{
         setFirst(user?.firstname||"");setLast(user?.lastname||"");setEmail(user?.email||"");
-        setPassword("");setConfirm("");setNotice("");setError("");
     },[user?.userId,user?.firstname,user?.lastname,user?.email]);
+    useEffect(()=>{setPassword("");setConfirm("");setNotice("");setError("");},[user?.userId]);
     async function save(e:React.FormEvent){
         e.preventDefault();
         if(!user?.access_token||saving)return;
