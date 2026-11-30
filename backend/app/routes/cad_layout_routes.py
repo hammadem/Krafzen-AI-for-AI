@@ -72,6 +72,23 @@ async def load_layout(file_id: UUID,user:dict=Depends(require_auth)):
             "spec":meta["spec"]}
 
 
+class LayoutBrief(BaseModel):
+    project_id: UUID
+    command: str = Field(min_length=1,max_length=8000)
+
+
+@router.post("/interpret")
+async def interpret_layout(payload: LayoutBrief,user:dict=Depends(require_auth)):
+    from app.services.layout_brief_service import parse_layout_brief
+    await _project(payload.project_id,user)
+    try:
+        geometry=await run_in_threadpool(parse_layout_brief,payload.command)
+    except ValueError as exc:
+        raise HTTPException(status_code=422,detail="Incomplete, unsupported or conflicting measured layout brief") from exc
+    return {"geometry":geometry,"requires_confirmation":True,"mode":"local_explicit",
+            "engineering_accuracy_verified":False}
+
+
 @router.post("/preview")
 async def preview_layout(payload: PreviewLayout,user:dict=Depends(require_auth)):
     await _project(payload.project_id,user)
