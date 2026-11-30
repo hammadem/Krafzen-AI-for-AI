@@ -197,6 +197,26 @@ def main():
                     saved_files=requests.get(API+"/api/v1/files/",headers=headers,params={"job_id":jid},timeout=20)
                     assert saved_files.status_code==200
                     fid=next(row["id"] for row in saved_files.json() if row["name"]=="Browser measured room.dxf")
+                    page.goto(WEB+"/workspace/cad/layouts",wait_until="domcontentloaded")
+                    expect(page.get_by_role("heading",name="Native multi-room CAD",exact=True)).to_be_visible(timeout=60000)
+                    page.get_by_label("Layout project",exact=True).select_option(pid)
+                    page.get_by_label("Layout job",exact=True).select_option(jid)
+                    page.get_by_role("button",name="Load explicit two-room example",exact=True).click()
+                    page.get_by_role("button",name="Validate and preview layout",exact=True).click()
+                    expect(page.get_by_role("heading",name="Validated room envelopes",exact=True)).to_be_visible(timeout=60000)
+                    expect(page.get_by_text("Office / Meeting room: 1 matching shared doors; combined wall thickness 0.4 m.",exact=True)).to_be_visible()
+                    page.get_by_role("button",name="Confirm and save native layout DXF",exact=True).click()
+                    expect(page.get_by_text("Saved native layout",exact=True)).to_be_visible(timeout=60000)
+                    page.get_by_role("button",name="Get authenticated layout download",exact=True).click()
+                    layout_link=page.get_by_role("link",name="Download saved layout DXF",exact=True)
+                    expect(layout_link).to_be_visible(timeout=60000)
+                    layout_url=layout_link.get_attribute("href")
+                    assert urlsplit(layout_url).hostname in {"127.0.0.1","localhost"}
+                    layout_bytes=requests.get(layout_url,timeout=20)
+                    assert layout_bytes.status_code==200
+                    layout_doc=ezdxf.read(io.StringIO(layout_bytes.content.decode("utf-8")))
+                    assert layout_doc.units==6 and len(layout_doc.modelspace().query("DIMENSION"))==4
+                    note("Browser validates and saves native two-room CAD with real shared door, confirmed private download and four dimensions")
                     # Main workspace, not the legacy ChatInterface.
                     page.goto(WEB+"/workspace",wait_until="domcontentloaded")
                     page.get_by_placeholder("Describe a design, or type /reference IFC walls to search references",exact=True).fill("count IFC model elements and IFC quantities")

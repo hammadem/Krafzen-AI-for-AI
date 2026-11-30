@@ -239,6 +239,7 @@ export default function RoomCadPage() {
                         <h1 className="text-2xl font-semibold">Parametric CAD Room</h1>
                         <p className="text-sm text-slate-400">Generate a real dimensioned DXF from explicit room measurements.</p>
                         <Link className="underline text-emerald-300 text-sm" href="/workspace/templates">Manage room templates</Link>
+                        <Link className="ml-4 underline text-emerald-300 text-sm" href="/workspace/cad/layouts">Native multi-room CAD</Link>
                         {templateName&&<p role="status">Loaded template: {templateName}. Review dimensions and select a project job before generating.</p>}
                     </div>
                 </div>
