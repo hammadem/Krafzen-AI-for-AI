@@ -5,6 +5,7 @@ import { getApiBaseUrl } from "@/lib/api/utils";
 import { clearCache } from "@/lib/api/cache";
 import { authLinkError } from "@/lib/auth/emailLinks";
 import { ACCESS_CHECK_TIMEOUT_MS } from "@/lib/auth/postLogin";
+import {readAvatar} from "@/lib/api/personalAssets";
 
 interface AuthContextType {
   user: User | null; // ← from your global types
@@ -16,6 +17,7 @@ interface AuthContextType {
   currentProject: ProjectDetails | false | null;
   setCurrentProject: (value: ProjectDetails | false | null) => void;
   setUser: (value: User) => void;
+  setPrivateAvatar: (id:string,avatar:string|undefined)=>void;
   /** Refetch subscription/balance from backend and update user (plan, requests). */
   refreshSubscription: () => Promise<boolean>;
 }
@@ -31,6 +33,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [accessError, setAccessError] = useState<string | null>(null);
   const principal = useRef<string | null>(null);
   const authEpoch = useRef(0);
+  const avatarEpoch=useRef(0);
+  const setPrivateAvatar=(id:string,avatar:string|undefined)=>{avatarEpoch.current++;setUser(prev=>prev?.userId===id?{...prev,avatar_url:avatar}:prev);};
+  useEffect(()=>{if(!user?.userId||!user.access_token||user.can_access_workspace!==true)return;const id=user.userId,token=user.access_token,epoch=++avatarEpoch.current;let active=true;void readAvatar(token).then(avatar=>{if(active&&epoch===avatarEpoch.current)setUser(prev=>prev?.userId===id&&prev.access_token===token?{...prev,avatar_url:avatar}:prev);}).catch(()=>{});return()=>{active=false;};},[user?.userId,user?.access_token,user?.can_access_workspace]);
   const [currentProject, setCurrentProject] = useState<ProjectDetails | false | null>(null);
 
   const updateUserFromSubscriptionStatus = (data: {
@@ -117,7 +122,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         access_token: token,
         firstname: metadata?.firstname || metadata?.full_name?.split(" ")[0],
         lastname: metadata?.lastname || metadata?.full_name?.split(" ").slice(1).join(" "),
-        avatar_url: metadata?.avatar_url || metadata?.picture,
+        avatar_url: prev?.userId===id?prev.avatar_url:undefined,
         subscription_plan: prev?.userId === id ? prev.subscription_plan : "Free",
         can_access_workspace: prev?.userId === id && prev.can_access_workspace === true,
         has_active_subscription: prev?.userId === id && prev.has_active_subscription === true,
@@ -227,6 +232,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         currentProject,
         setCurrentProject,
         setUser,
+        setPrivateAvatar,
         refreshSubscription,
       }}
     >
