@@ -103,11 +103,11 @@ def main():
     result=evaluate(model,external)
     accepted=[r for r in result["results"] if r["confidence"]>=threshold];n=len(accepted);ok=sum(r["correct"] for r in accepted)
     acc=ok/n if n else 0;coverage=n/len(external)
-    gates={"exact_answer":result["accuracy"]>=.95,"accepted_accuracy":acc>=.98,"coverage":coverage>=.5,"source_support":len(sources)>=5,"case_support":len(external)>=80}
+    gates={"exact_answer":result["accuracy"]>=.95,"accepted_accuracy":acc>=.98,"coverage":coverage>=.5,"source_support":len(sources)>=5,"case_support":len(external)>=80,"development_threshold":bool(choices)}
     a.output_dir.mkdir(parents=True,exist_ok=True);model.save_pretrained(a.output_dir/"adapter",safe_serialization=True);tokenizer.save_pretrained(a.output_dir/"tokenizer")
     report={"base":BASE,"revision":REVISION,"training_rows":len(train),"synthetic_training_rows":640,"steps":a.steps,"selected_step":best[1],
       "development":checkpoints,"selected_development":best[3],"external":result,"external_source_hashes":sources,
-      "confidence_threshold":threshold,"accepted":n,"accepted_correct":ok,"accepted_accuracy":acc,"coverage":coverage,
+      "confidence_threshold":threshold,"eligible_development_thresholds":choices,"accepted":n,"accepted_correct":ok,"accepted_accuracy":acc,"coverage":coverage,
       "source":SOURCE,"attribution":ATTRIBUTION,"gates":gates,"eligible_for_review":all(gates.values()),"production_approved":False,
       "scope":"Exact schema and count extraction from supplied evidence, synthetic numeric-copy augmentation; fresh GNI coursework sources. No general reasoning or design certification."}
     (a.output_dir/"evaluation.json").write_text(json.dumps(report,indent=2))
