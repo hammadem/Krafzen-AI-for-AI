@@ -1,13 +1,17 @@
 """Project- and drawing-bound review markup workflow for verified DXF imports."""
 import asyncio
 from typing import Literal
-from uuid import UUID
+from uuid import UUID, uuid4
+from hashlib import sha256
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
-from app.db.queries.file_queries import get_file
+from app.db.queries.file_queries import get_file, create_file
+from app.services.project_source_service import resolve_project_source
+from app.services.dxf_entity_editor import EditOperation, edit_dxf
+from app.utils.storage_service import storage_service
 from app.db.supabase_client import db
 from app.middlewares.auth import require_auth
 from app.routes.asbuilt_routes import _owned_project, _read_dxf
@@ -77,6 +81,74 @@ async def drawing_layers(file_id: UUID, user: dict = Depends(require_auth)):
     except TimeoutError as exc:
         raise HTTPException(status_code=503, detail="Drawing inspection timed out") from exc
     return {**data, "file_id":str(file_id), "version":int(record.get("version") or 1)}
+
+
+class DrawingEditRequest(BaseModel):
+    source_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    operation: EditOperation
+    expected_edit_sha256: str | None = Field(default=None,pattern=r"^[0-9a-f]{64}$")
+
+
+async def _prepare_drawing_edit(file_id, payload, user):
+    source=await _owned_dxf_record(str(file_id),user)
+    if source.get("archived_at"):
+        raise HTTPException(status_code=409,detail="Restore drawing before editing")
+    pid=str(source["project_id"])
+    project=await _owned_project(pid,user)
+    if project.get("archived_at"):
+        raise HTTPException(status_code=409,detail="Restore project before editing")
+    raw=await _read_dxf(str(file_id),pid,user)
+    if sha256(raw).hexdigest()!=payload.source_sha256:
+        raise HTTPException(status_code=409,detail="Drawing changed; reopen it before editing")
+    try:
+        result,preview,digest=await asyncio.wait_for(run_in_threadpool(edit_dxf,raw,payload.operation.model_dump(exclude_none=True)),timeout=30)
+    except ValueError as exc:
+        raise HTTPException(status_code=422,detail=str(exc)[:300]) from exc
+    except (TimeoutError,RuntimeError) as exc:
+        raise HTTPException(status_code=503,detail="Native entity edit unavailable") from exc
+    return source,result,preview,digest
+
+
+@router.post("/files/{file_id}/entity-edit/preview")
+async def preview_entity_edit(file_id: UUID,payload: DrawingEditRequest,user:dict=Depends(require_auth)):
+    _,_,preview,digest=await _prepare_drawing_edit(file_id,payload,user)
+    return {"file_id":str(file_id),"edit_sha256":digest,"drawing":preview,"requires_confirmation":True}
+
+
+@router.post("/files/{file_id}/entity-edit",status_code=201)
+async def save_entity_edit(file_id: UUID,payload: DrawingEditRequest,user:dict=Depends(require_auth)):
+    source,raw,preview,digest=await _prepare_drawing_edit(file_id,payload,user)
+    if payload.expected_edit_sha256!=digest:
+        raise HTTPException(status_code=409,detail="Preview the current edit before saving")
+    pid=str(source["project_id"])
+    uid=str(user["user_id"])
+    job_id=await resolve_project_source(user,project_id=pid)
+    client,bucket,region=storage_service.resolve_target_bucket_and_client(None)
+    if region!="global":
+        raise HTTPException(status_code=503,detail="Unexpected drawing storage region")
+    path=f"{uid}/{pid}/generated/{job_id}/edited_{uuid4().hex}.dxf"
+    meta={"type":"cad","generation_method":"dxf_entity_revision_v1","source_sha256":sha256(raw).hexdigest(),
+          "parent_file_id":str(file_id),"parent_source_sha256":payload.source_sha256,
+          "operation":payload.operation.model_dump(exclude_none=True),"insunits":preview["insunits"],
+          "parametric_spec_invalidated":True,"engineering_accuracy_verified":False,"requires_professional_review":True}
+    try:
+        await run_in_threadpool(lambda:client.storage.from_(bucket).upload(path=path,file=raw,file_options={"content-type":"application/dxf","upsert":"false"}))
+    except Exception as exc:
+        raise HTTPException(status_code=503,detail="Edited drawing storage unavailable") from exc
+    try:
+        record=await create_file({"job_id":job_id,"project_id":pid,"bucket":bucket,"path":path,
+            "file_type":"dxf","mime_type":"application/dxf","size_bytes":len(raw),
+            "name":str(source.get("name") or "Drawing").removesuffix(".dxf")[:100]+" - edited.dxf",
+            "import_metadata":meta,"version":int(source.get("version") or 1)+1},user)
+        if not record or not record.get("id") or record.get("error"):
+            raise RuntimeError("Edited drawing metadata unavailable")
+    except Exception as exc:
+        try:
+            await run_in_threadpool(lambda:client.storage.from_(bucket).remove([path]))
+        except Exception:
+            pass
+        raise HTTPException(status_code=503,detail="Edited drawing could not be persisted") from exc
+    return {"file":record,"geometry":meta}
 
 
 @router.get("/files/{file_id}/findings")

@@ -151,7 +151,7 @@ async def _load_imported_dxf(
     path = source.get("path")
     native = isinstance(path, str) and path.startswith(generated_prefix)
     native_metadata = source.get("import_metadata")
-    if native and (not isinstance(native_metadata, dict) or native_metadata.get("generation_method") not in {"parametric_room_v1", "parametric_layout_v1"} or native_metadata.get("engineering_accuracy_verified") is not False or native_metadata.get("requires_professional_review") is not True):
+    if native and (not isinstance(native_metadata, dict) or native_metadata.get("generation_method") not in {"parametric_room_v1", "parametric_layout_v1", "dxf_entity_revision_v1"} or native_metadata.get("engineering_accuracy_verified") is not False or native_metadata.get("requires_professional_review") is not True):
         raise PermissionError("Unverified native DXF source provenance")
     if (
         str(source.get("job_id") or "") != source_job_id
