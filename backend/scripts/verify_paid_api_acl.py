@@ -6,7 +6,7 @@ import psycopg2
 import requests
 from verify_customer_acceptance import configure
 
-TABLES = ["projects","jobs","chat_sessions","chat_messages","message_feedback","notifications","export_jobs","workspaces","workspace_members","workspace_invites","organization_residency","residency_audit_events","payment_history"]
+TABLES = ["projects","jobs","chat_sessions","chat_messages","message_feedback","notifications","export_jobs","workspaces","workspace_members","workspace_invites","organization_residency","residency_audit_events","payment_history","room_templates","profile_avatars"]
 def main():
     api, dsn, role, anon = configure()
     migration = Path(__file__).resolve().parents[1] / "app/db/migrations/024_paid_workspace_browser_acl.sql"
@@ -18,6 +18,7 @@ def main():
             cur.execute(migration.with_name("026_field_observation_notes.sql").read_text())
             cur.execute(migration.with_name("027_project_assignments.sql").read_text())
             cur.execute(migration.with_name("028_notification_preferences.sql").read_text())
+            cur.execute(migration.with_name("029_personal_design_assets.sql").read_text())
             for table in TABLES:
                 for privilege in ("INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"):
                     for browser_role in ("anon", "authenticated"):
