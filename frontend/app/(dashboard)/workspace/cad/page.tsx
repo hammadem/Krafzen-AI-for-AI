@@ -257,7 +257,7 @@ export default function RoomCadPage() {
                             <label className="text-sm">Interpretation provider
                                 <select aria-label="Interpretation provider" className="ml-2 rounded bg-slate-900 p-2" value={interpretMode} onChange={e=>setInterpretMode(e.target.value==="gemini"?"gemini":"local")}>
                                     <option value="local">Local explicit command (free API)</option>
-                                    <option value="gemini">Gemini text (requires paid configuration)</option>
+                                    <option value="gemini">Gemini text (1 package request per attempt; requires configuration)</option>
                                 </select>
                             </label>
                             <button type="button" disabled={!projectId||!roomCommand.trim()||interpreting||busy} onClick={()=>void interpret()} className="block rounded border border-emerald-300 px-3 py-2 text-sm disabled:opacity-40">{interpreting?"Interpreting…":"Preview room specification"}</button>
