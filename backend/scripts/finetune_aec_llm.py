@@ -45,7 +45,7 @@ def main():
         import tempfile
         from collections import Counter
         import ifcopenshell
-        from scripts.verify_public_revit_fixture import FIXTURES,fetch_fixture,REPOSITORY,REVISION,LICENSE_URL
+        from scripts.verify_public_revit_fixture import FIXTURES,fetch_fixture,REPOSITORY,REVISION as IFC_REVISION,LICENSE_URL
         with tempfile.TemporaryDirectory(prefix="independent-ifc-") as folder:
             for name,size,digest in FIXTURES:
                 if not name.endswith(".ifc"):continue
@@ -59,7 +59,7 @@ def main():
                 for question,answer in questions:
                     external.append({"dataset_id":name,"question":question,"answer":answer,
                        "prompt":"Read the supplied reference-model evidence. Return only the exact answer. Do not infer unknown values.\nEvidence: "+json.dumps(evidence,sort_keys=True)+"\nQuestion: "+question})
-                external_sources.append({"name":name,"sha256":digest,"source":REPOSITORY,"revision":REVISION,"license":"MIT","license_url":LICENSE_URL,"attribution":"Copyright (c) 2021 magnetar-io"})
+                external_sources.append({"name":name,"sha256":digest,"source":REPOSITORY,"revision":IFC_REVISION,"license":"MIT","license_url":LICENSE_URL,"attribution":"Copyright (c) 2021 magnetar-io"})
         if not external:raise ValueError("No independent reference cases")
     args.output_dir.mkdir(parents=True,exist_ok=True)
     from huggingface_hub import snapshot_download
