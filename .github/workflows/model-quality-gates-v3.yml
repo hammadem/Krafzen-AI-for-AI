@@ -3,6 +3,11 @@ on:
   push:
     branches: ['exp/model-quality-gates-v3-20261130']
     paths: ['backend/scripts/gni_bim_corpus.py','backend/scripts/train_gni_geometry_v3.py','.github/workflows/model-quality-gates-v3.yml']
+  pull_request:
+    branches: ['exp/model-quality-gates-v3-20261130']
+    paths:
+      - 'backend/scripts/**'
+      - '.github/workflows/model-quality-gates-v3.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -31,6 +36,6 @@ jobs:
         with:
           name: gni-geometry-v3-evidence
           path: /tmp/gni-geometry/
-          retention-days: 7
+          retention-days: 30
       - name: Enforce declared quality gates
         run: python -c 'import json; r=json.load(open("/tmp/gni-geometry/evaluation.json")); assert r["eligible_for_review"],r["gates"]'
