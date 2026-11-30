@@ -70,13 +70,14 @@ async def test_scanned_dxf_keeps_exact_bytes_layers_and_units():
         patch.object(pipeline.storage_service, "resolve_target_bucket_and_client",
                      return_value=(client, "dxf-files", "global")),
     ):
-        data, file_id, units = await pipeline._load_imported_dxf(
+        data, file_id, units, method = await pipeline._load_imported_dxf(
             {"source_job_id": SOURCE_JOB, "metadata": {"source_file_id": SOURCE_FILE}},
             PROJECT, USER,
         )
     assert data == original
     assert file_id == SOURCE_FILE
     assert units == 4
+    assert method == "verified_imported_dxf"
     stored = ezdxf.read(StringIO(data.decode()))
     assert stored.header["$INSUNITS"] == 4
     assert stored.layers.has_entry("DIMENSIONED-WALLS")
@@ -161,7 +162,7 @@ async def test_imported_dxf_produces_real_downloadable_export_and_provenance():
             "id": PROJECT, "user_id": USER, "image_url": None, "workspace_id": None
         })),
         patch.object(pipeline, "_load_imported_dxf",
-                     AsyncMock(return_value=(raw, SOURCE_FILE, 4))),
+                     AsyncMock(return_value=(raw, SOURCE_FILE, 4, "verified_imported_dxf"))),
         patch.object(pipeline.storage_service, "upload_cad_file",
                      AsyncMock(return_value="https://storage.example/reference.dxf")) as upload,
         patch.object(pipeline.storage_service, "resolve_target_bucket_and_client",
@@ -197,3 +198,44 @@ async def test_dxf_source_does_not_fall_back_to_image_when_job_unavailable():
                 "requested_by": USER, "format": "dxf", "region_code": "global"
             })
     raster.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["parametric_room_v1","parametric_layout_v1"])
+async def test_native_source_is_exportable_without_raster_trace(kind):
+    from hashlib import sha256
+    raw = real_dxf()
+    path=f"{USER}/{PROJECT}/generated/{SOURCE_JOB}/native.dxf"
+    row=file_row(raw,path=path,import_metadata={"generation_method":kind,
+        "source_sha256":sha256(raw).hexdigest(),"engineering_accuracy_verified":False,
+        "requires_professional_review":True})
+    db,_,query=database([row])
+    client=MagicMock()
+    client.storage.from_.return_value.download.return_value=raw
+    with patch.object(pipeline,"db",db), patch.object(pipeline,"run_in_threadpool",inline), patch.object(
+        pipeline.storage_service,"resolve_target_bucket_and_client",return_value=(client,"dxf-files","global")):
+        data,fid,units,method=await pipeline._load_imported_dxf(
+            {"source_job_id":SOURCE_JOB,"metadata":{"source_file_id":SOURCE_FILE}},PROJECT,USER)
+    assert (data,fid,units,method)==(raw,SOURCE_FILE,4,"verified_native_dxf")
+    query.eq.assert_any_call("id",SOURCE_FILE)
+    client.storage.from_.return_value.download.assert_called_once_with(path)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("meta, downloads",[
+    (None,False),
+    ({"generation_method":"forged","engineering_accuracy_verified":False,"requires_professional_review":True},False),
+    ({"generation_method":"parametric_room_v1","engineering_accuracy_verified":True,"requires_professional_review":True},False),
+    ({"generation_method":"parametric_room_v1","engineering_accuracy_verified":False,"requires_professional_review":True,"source_sha256":"0"*64},True),
+])
+async def test_native_source_rejects_missing_or_forged_provenance(meta,downloads):
+    raw=real_dxf()
+    row=file_row(raw,path=f"{USER}/{PROJECT}/generated/{SOURCE_JOB}/native.dxf",import_metadata=meta)
+    db,_,_=database([row])
+    client=MagicMock()
+    client.storage.from_.return_value.download.return_value=raw
+    with patch.object(pipeline,"db",db), patch.object(pipeline,"run_in_threadpool",inline), patch.object(
+        pipeline.storage_service,"resolve_target_bucket_and_client",return_value=(client,"dxf-files","global")):
+        with pytest.raises((PermissionError,RuntimeError)):
+            await pipeline._load_imported_dxf({"source_job_id":SOURCE_JOB},PROJECT,USER)
+    assert client.storage.from_.return_value.download.called is downloads
