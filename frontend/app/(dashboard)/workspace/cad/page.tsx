@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import DrawingLayerViewer from "@/components/cad/DrawingLayerViewer";
 import RoomCommandPanel from "@/components/cad/RoomCommandPanel";
 import Link from "next/link";
 import { DraftingCompass, FileDown } from "lucide-react";
@@ -293,6 +294,7 @@ export default function RoomCadPage() {
                         </Link>
                     </section>
                 )}
+                {projectId && <DrawingLayerViewer key={(user?.userId||"")+":"+projectId+":"+catalogRevision} projectId={projectId} preferredFileId={saved?.fileId}/>}
                 {projectId && <RoomCommandPanel key={(user?.userId || "")+":"+projectId+":"+catalogRevision} user={user} projectId={projectId}/>}
             </div>
         </main>
