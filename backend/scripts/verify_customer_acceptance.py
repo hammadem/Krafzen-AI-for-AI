@@ -537,7 +537,9 @@ def main():
         assert model["geometry"]["space_count"]==2
         assert client.post(layout_path+"/"+layout_id+"/space-ifc",headers=other,json={"expected_source_sha256":source["source_sha256"],"clear_height_m":2.8}).status_code in (403,404)
         query=check(client.post(base+"/bim/files/"+model_id+"/query",headers=headers,json={"mode":"count","entity_class":"IfcSpace"})).json()
-        assert query.get("match_count")==2
+        assert query["result"]["match_count"]==2 and query["source_sha256"]==model["geometry"]["source_sha256"]
+        mesh=check(client.get(base+"/bim/files/"+model_id+"/mesh",headers=headers)).json()
+        assert len(mesh["mesh"]["elements"])==2 and all(e["ifc_type"]=="IfcSpace" for e in mesh["mesh"]["elements"])
         note("Layout revisions and IFC","Source integrity, immutable revision, measured brief and genuine IFC space query verified")
 
         note("Native layout","Actual two-room shared-door geometry, explicit confirmation, private persisted CAD artifact and tenant denial")
