@@ -4,11 +4,10 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Box, Download, Info, RefreshCw, GitCompareArrows } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
-import { getAllProjects, getAllJobs, getAllFiles, getFileSignedUrl, getIfcModelSummary, createIfcSpatialScreen, createIfcNativeCoordination, createIfcRevisionComparison, getIfcSpatialScreens } from "@/lib/api/api";
+import { getAllProjects, getProjectFiles, getFileSignedUrl, getIfcModelSummary, createIfcSpatialScreen, createIfcNativeCoordination, createIfcRevisionComparison, getIfcSpatialScreens } from "@/lib/api/api";
 import IfcGeometryViewer from "@/components/bim/IfcGeometryViewer";
 
-type Project = { id: string; input_text?: string | null };
-type Job = { id: string };
+type Project = { id: string; title?: string | null; input_text?: string | null };
 type IFCFile = { id: string; name?: string | null; file_type: string };
 type Quantity = { set: string; name: string; type: string; unit: string; sum_raw: number; item_count: number };
 type ModelSummary = {
@@ -92,8 +91,8 @@ export default function ModelsPage() {
             }
             if (active) {
                 setProjects(collected);
-                setProjectId((prior) => collected.some((item) => item.id === prior)
-                    ? prior : collected[0]?.id || "");
+                const requested=new URLSearchParams(window.location.search).get("project");
+                setProjectId(prior=>collected.some(p=>p.id===prior)?prior:collected.some(p=>p.id===requested)?requested!:collected.length===1?collected[0].id:"");
             }
         };
         void load().catch((reason: unknown) => {
@@ -110,22 +109,14 @@ export default function ModelsPage() {
         let active = true;
         setLoading(true); setError(null); setModel(null);
         const load = async () => {
-            const response = await getAllJobs(user, projectId);
-            if (!response.ok) throw new Error(response.error?.message || "Cannot load project jobs");
-            const jobs = unwrap<Job>(response.data);
-            if (jobs.length > 100) throw new Error("This project exceeds the 100-job inspector limit");
-            const found: IFCFile[] = [];
-            for (const job of jobs) {
-                const fileResponse = await getAllFiles(user, job.id);
-                if (!fileResponse.ok) throw new Error(fileResponse.error?.message || "Cannot load IFC files");
-                found.push(...unwrap<IFCFile>(fileResponse.data).filter(
-                    (item) => item.file_type.toLowerCase() === "ifc"
-                ));
-            }
+            const response=await getProjectFiles(user,projectId);
+            if(!response.ok)throw Error(response.error?.message||"Cannot load IFC files");
+            const found=unwrap<IFCFile>(response.data).filter(f=>f.file_type.toLowerCase()==="ifc");
             if (!active) return;
             const unique = [...new Map(found.map((f) => [f.id, f])).values()];
             setFiles(unique);
-            setFileId((prior) => unique.some((f) => f.id === prior) ? prior : unique[0]?.id || "");
+            const requested=new URLSearchParams(window.location.search).get("file");
+            setFileId(prior=>unique.some(f=>f.id===prior)?prior:unique.some(f=>f.id===requested)?requested!:unique.length===1?unique[0].id:"");
             setSecondaryFileId((prior) => unique.some((f) => f.id === prior)
                 ? prior : unique[1]?.id || "");
         };
@@ -254,16 +245,16 @@ export default function ModelsPage() {
                         <section className="rounded-xl border border-white/10 p-5 space-y-4">
                             <div className="flex gap-2 items-center"><Box className="h-5 w-5"/><h2 className="font-semibold">Select imported IFC</h2></div>
                             <label className="block text-sm">Project
-                                <select aria-label="BIM project" value={projectId} onChange={(e) => setProjectId(e.target.value)}
+                                <select aria-label="BIM project" value={projectId} onChange={(e)=>{setProjectId(e.target.value);setFiles([]);setFileId("");setSecondaryFileId("");setModel(null);}}
                                     className="mt-2 w-full p-2 rounded-lg bg-slate-900 border border-white/20">
-                                    {projects.length === 0 && <option value="">No projects</option>}
-                                    {projects.map((p) => <option value={p.id} key={p.id}>{p.input_text || p.id}</option>)}
+                                    <option value="">{projects.length?"Choose a project":"No projects"}</option>
+                                    {projects.map((p) => <option value={p.id} key={p.id}>{p.title || p.input_text || "Untitled project"}</option>)}
                                 </select>
                             </label>
                             <label className="block text-sm">IFC model
                                 <select aria-label="IFC model" value={fileId} onChange={(e) => { setFileId(e.target.value); setCoordinatesConfirmed(false); }}
                                     className="mt-2 w-full p-2 rounded-lg bg-slate-900 border border-white/20">
-                                    {files.length === 0 && <option value="">No IFC files</option>}
+                                    <option value="">{files.length?"Choose a model":"No IFC files"}</option>
                                     {files.map((f) => <option value={f.id} key={f.id}>{f.name || f.id}</option>)}
                                 </select>
                             </label>
