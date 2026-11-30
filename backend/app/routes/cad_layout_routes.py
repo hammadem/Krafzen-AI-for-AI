@@ -7,9 +7,9 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from app.db.queries.file_queries import create_file
-from app.db.queries.job_queries import get_job
 from app.db.queries.project_queries import get_project
 from app.middlewares.auth import require_auth
+from app.services.project_source_service import resolve_project_source
 from app.services.activity_service import record_audit_event
 from app.services.parametric_layout_service import LayoutSpec, build_layout_dxf
 from app.utils.storage_service import storage_service
@@ -23,7 +23,7 @@ class PreviewLayout(BaseModel):
 
 
 class CreateLayout(PreviewLayout):
-    job_id: UUID
+    job_id: UUID | None = None
     expected_spec_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
@@ -57,15 +57,13 @@ async def preview_layout(payload: PreviewLayout,user:dict=Depends(require_auth))
 @router.post("",status_code=201)
 async def create_layout(payload: CreateLayout,user:dict=Depends(require_auth)):
     await _project(payload.project_id,user)
-    project_id,job_id=str(payload.project_id),str(payload.job_id)
-    job=await get_job(job_id,user)
-    if not job or str(job.get("project_id") or "")!=project_id:
-        raise HTTPException(status_code=404,detail="Project job not found")
+    project_id=str(payload.project_id)
     raw,geometry=await _build(payload.spec)
     if geometry["spec_sha256"]!=payload.expected_spec_sha256:
         raise HTTPException(status_code=409,detail="Specification changed; preview again before saving")
     if len(raw)>25*1024*1024:
         raise HTTPException(status_code=413,detail="Generated DXF exceeds file limit")
+    job_id=await resolve_project_source(user,project_id=project_id,job_id=payload.job_id)
     uid=str(user["user_id"])
     path=f"{uid}/{project_id}/generated/{job_id}/layout_{uuid4().hex}.dxf"
     client,bucket,region=storage_service.resolve_target_bucket_and_client(None)
