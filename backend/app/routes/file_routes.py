@@ -141,6 +141,32 @@ async def list_files(
     return files
 
 
+@router.get("/project/{project_id}", response_model=list[FileResponse])
+async def list_project_files(project_id: str, offset: int = Query(0, ge=0, le=10000),
+    limit: int = Query(100, ge=1, le=100), user=Depends(require_auth)):
+    """Canonical project-wide drawings, including legacy records with null project_id."""
+    from uuid import UUID
+    from fastapi.concurrency import run_in_threadpool
+    from app.db.supabase_client import db
+    from app.utils.validators import _user_owns_project
+    try:
+        project_id = str(UUID(project_id))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Invalid project identifier") from exc
+    if not await _user_owns_project(project_id, user["user_id"]):
+        raise HTTPException(status_code=404, detail="Project not found")
+    try:
+        result = await run_in_threadpool(lambda: db.table("files")
+            .select("*,jobs!inner(project_id)").eq("jobs.project_id", project_id)
+            .or_(f"project_id.is.null,project_id.eq.{project_id}")
+            .is_("archived_at","null").order("created_at",desc=True)
+            .order("id",desc=True).range(offset,offset+limit-1).execute())
+        return [{**{k:v for k,v in row.items() if k!="jobs"}, "project_id":project_id}
+                for row in result.data or []]
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Project drawings unavailable") from exc
+
+
 @router.get("/capabilities")
 async def import_runtime_capabilities(user=Depends(require_auth)):
     """Actual runtime checks; no claim that customer files have been processed."""
