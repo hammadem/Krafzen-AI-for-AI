@@ -163,7 +163,7 @@ def main():
         note("Templates","Private measured template CRUD, duplicate and invalid geometry rejection, cross-account isolation")
         check(client.put(base+"/users/avatar/initials",headers=headers,json={"text":"QA","color":"blue"}))
         avatar=check(client.get(base+"/users/avatar",headers=headers))
-        assert avatar.content.startswith(b"\\x89PNG\\r\\n\\x1a\\n") and avatar.headers["cache-control"]=="private, no-store"
+        assert avatar.content.startswith(bytes.fromhex("89504e470d0a1a0a")) and avatar.headers["cache-control"]=="private, no-store"
         check(client.get(base+"/users/avatar",headers=other),204)
         check(client.put(base+"/users/avatar",headers={**headers,"Content-Type":"image/svg+xml"},content=b"<svg/>"),415)
         check(client.put(base+"/users/avatar",headers={**headers,"Content-Type":"image/png"},content=b"x"*(2*1024*1024+1)),413)
