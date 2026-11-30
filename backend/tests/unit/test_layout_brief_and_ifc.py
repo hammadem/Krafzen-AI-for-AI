@@ -37,3 +37,34 @@ def test_ifc_spatial_model_has_real_solid_geometry_and_quantities(tmp_path):
 @pytest.mark.parametrize("height",[0,float("nan"),21,True])
 def test_invalid_ifc_height_rejected(height):
     with pytest.raises(ValueError):build_space_ifc(parse_layout_brief(BRIEF)["spec"],height)
+
+
+def test_real_ifc_wall_and_opening_void(tmp_path):
+    import ifcopenshell
+    import ifcopenshell.geom
+    import ifcopenshell.util.shape
+    spec=parse_layout_brief(BRIEF)["spec"]
+    spec["rooms"][0]["openings"]=[{"kind":"door","side":"south","offset_m":1,"clear_width_m":.9},
+        {"kind":"window","side":"north","offset_m":2,"clear_width_m":1.2}]
+    raw,meta=build_space_ifc(spec,2.8,{"door_height_m":2.1,"window_sill_m":.9,"window_height_m":1.2})
+    model=ifcopenshell.file.from_string(raw.decode())
+    assert meta["wall_count"]==8 and meta["opening_void_count"]==2
+    assert len(model.by_type("IfcRelVoidsElement"))==2
+    assert len(model.by_type("IfcWall"))==8
+    wall=next(w for w in model.by_type("IfcWall") if w.Name=="Reception south wall")
+    shape=ifcopenshell.geom.create_shape(ifcopenshell.geom.settings(),wall)
+    assert ifcopenshell.util.shape.get_volume(shape.geometry)==pytest.approx(5*.2*2.8-.9*.2*2.1,abs=1e-5)
+    assert not model.by_type("IfcDoor") and not model.by_type("IfcWindow")
+    path=tmp_path/"walls.ifc";path.write_bytes(raw)
+    from app.services.ifc_mesh_extraction import extract_ifc_mesh
+    mesh=extract_ifc_mesh(str(path))
+    assert len(mesh["elements"])==10
+    assert not any(e["ifc_type"]=="IfcOpeningElement" for e in mesh["elements"])
+
+
+@pytest.mark.parametrize("options",[{},{"door_height_m":2.9},{"door_height_m":2.1,"window_height_m":2.2,"window_sill_m":.9}])
+def test_ifc_openings_require_explicit_compatible_vertical_measurements(options):
+    spec=parse_layout_brief(BRIEF)["spec"]
+    spec["rooms"][0]["openings"]=[{"kind":"door","side":"south","offset_m":1,"clear_width_m":.9},
+        {"kind":"window","side":"north","offset_m":2,"clear_width_m":1.2}]
+    with pytest.raises(ValueError):build_space_ifc(spec,2.8,options)
