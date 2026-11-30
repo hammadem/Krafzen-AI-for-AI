@@ -44,11 +44,12 @@ function LayoutWorkspace(){
     const reset=()=>{setPreview(null);setFile("");setDownload("");};
     useEffect(()=>{
         if(!user?.access_token||!user.userId)return;
+        const uid=user.userId;
         let active=true;
         void (async()=>{
             const all:Project[]=[];
             for(let page=1;page<=100;page++){
-                const result=await getAllProjects(user,user.userId,page,100);
+                const result=await getAllProjects(user,uid,page,100);
                 if(!result.ok)throw Error(result.error?.message||"Projects unavailable");
                 const rows=list<Project>(result.data);all.push(...rows);
                 if(rows.length<100)break;
