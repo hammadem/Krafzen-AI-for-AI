@@ -125,7 +125,7 @@ export default function NewExportForm({ onCreated }: { onCreated: () => void }) 
                     <div className="grid gap-3 sm:grid-cols-2">
                         <label className="text-sm">Project
                             <select aria-label="Export source project" value={projectId}
-                                disabled={creating} onChange={(event) => {setProjectId(event.target.value);setFiles([]);setFileId("");}}
+                                disabled={creating} onChange={(event) => {const next=event.target.value;if(next===projectId)return;setProjectId(next);setFiles([]);setFileId("");}}
                                 className="mt-1 block w-full p-2 rounded bg-slate-900 border border-white/20">
                                 <option value="">{projects.length?"Choose a project":"No projects"}</option>
                                 {projects.map((p) => <option key={p.id} value={p.id}>{p.title || p.input_text || "Untitled project"}</option>)}
@@ -143,7 +143,7 @@ export default function NewExportForm({ onCreated }: { onCreated: () => void }) 
                             <select aria-label="CAD export format" value={format}
                                 onChange={(event) => setFormat(event.target.value as "dxf" | "dwg")}
                                 className="mt-1 block w-full p-2 rounded bg-slate-900 border border-white/20">
-                                <option value="dxf">DXF — original verified geometry</option>
+                                <option value="dxf">DXF — original drawing geometry</option>
                                 <option value="dwg">DWG — native conversion required</option>
                             </select>
                         </label>
