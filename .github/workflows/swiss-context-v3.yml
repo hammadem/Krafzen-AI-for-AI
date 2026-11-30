@@ -3,6 +3,11 @@ on:
   push:
     branches: ['exp/model-quality-gates-v3-20261130']
     paths: ['backend/scripts/train_swiss_context_v3.py','.github/workflows/swiss-context-v3.yml']
+  pull_request:
+    branches: ['exp/model-quality-gates-v3-20261130']
+    paths:
+      - 'backend/scripts/**'
+      - '.github/workflows/swiss-context-v3.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -28,6 +33,6 @@ jobs:
         with:
           name: swiss-context-v3-evidence
           path: /tmp/swiss-context/
-          retention-days: 7
+          retention-days: 30
       - name: Require external-publisher validation as well as fresh-site metrics
         run: python -c 'import json; r=json.load(open("/tmp/swiss-context/evaluation.json")); assert r["eligible_for_review"],r["gates"]'
