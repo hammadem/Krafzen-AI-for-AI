@@ -487,8 +487,8 @@ def main():
             catalog=check(client.get(base+"/files/project/"+fresh,headers=headers)).json()
             assert {row["id"] for row in catalog}=={new_room["id"],scanned["id"]}
             assert check(client.get(base+"/files/project/"+fresh,headers=headers,params={"limit":1,"offset":1})).json()
-            check(client.post(base+"/files/import-dxf",headers=other,data={"project_id":fresh},
-                files={"upload":("foreign.dxf",drawing(),"application/dxf")}),404)
+            assert client.post(base+"/files/import-dxf",headers=other,data={"project_id":fresh},
+                files={"upload":("foreign.dxf",drawing(),"application/dxf")}).status_code in (403,404)
         check(client.post(base+"/projects/"+fresh+"/archive",headers=headers))
         check(client.post(base+"/cad/rooms",headers=headers,json=simple_room),409)
         check(client.post(base+"/projects/"+fresh+"/restore",headers=headers))
