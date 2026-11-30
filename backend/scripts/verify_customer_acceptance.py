@@ -311,7 +311,9 @@ def main():
         assert invite["email_delivery"]=="not_configured"
         check(client.post(workspace+"/invites/"+invite["id"]+"/email",headers=other),403)
         assert check(client.post(workspace+"/invites/"+invite["id"]+"/email",headers=headers)).json()["email_delivery"]=="not_configured"
-        note("Email","Real invitation email retry reports missing provider configuration and denies non-owner; no external mail sent")
+        invite_list=check(client.get(workspace+"/invites",headers=headers)).json()
+        assert any(row["id"]==invite["id"] and row["email_delivery"]=="not_configured" for row in invite_list)
+        note("Email","Real invitation email retry and reloaded persisted missing configuration status; denies non-owner; no external mail sent")
         check(client.post(workspace+"/invites",headers=headers,
             json={"email":invite_email,"role":"viewer"}),409)
         revoke_path = workspace+"/invites/"+invite["id"]+"/revoke"
@@ -404,6 +406,36 @@ def main():
         forbidden=client.get(base+"/projects/"+p,headers=other)
         assert forbidden.status_code in (403,404)
         note("A","Different paid account cannot open project")
+        command_path=base+"/cad/rooms/interpret"
+        command={"project_id":p,"command":"room QA Office width 5000 mm length 4 m wall 200 mm; door south at 1 m width 900 mm; window north at 2 m width 1.2 m"}
+        check(client.post(command_path,json=command),401)
+        assert client.post(command_path,headers=other,json=command).status_code in (403,404)
+        check(client.post(command_path,headers=headers,json={**command,"command":"room without explicit units"}),422)
+        from app.core.config import settings
+        with psycopg2.connect(dsn) as con, con.cursor() as cur:
+            cur.execute("SELECT plan_requests_remaining FROM public.user_subscriptions WHERE user_id=%s",(uid,))
+            before_interpret=cur.fetchone()[0]
+        assert not settings.GEMINI_ALLOW_PAID_ROOM_INTERPRETATION
+        check(client.post(command_path,headers=headers,json={**command,"mode":"gemini"}),503)
+        candidate=check(client.post(command_path,headers=headers,json=command)).json()
+        with psycopg2.connect(dsn) as con, con.cursor() as cur:
+            cur.execute("SELECT plan_requests_remaining FROM public.user_subscriptions WHERE user_id=%s",(uid,))
+            assert cur.fetchone()[0]==before_interpret
+        assert candidate["mode"]=="local" and candidate["requires_confirmation"] is True
+        assert candidate["engineering_accuracy_verified"] is False
+        assert candidate["spec"]["exterior_width_m"]==5 and len(candidate["spec"]["openings"])==2
+        native=check(client.post(base+"/cad/rooms",headers=headers,json={"project_id":p,"job_id":j,**candidate["spec"]}),201).json()
+        native_id=native["file"]["id"]
+        native_signed=check(client.get(base+"/files/"+native_id+"/signed-url",headers=headers)).json()["signed_url"]
+        assert urlsplit(native_signed).hostname in {"localhost","127.0.0.1"}
+        native_bytes=requests.get(native_signed,timeout=20)
+        assert native_bytes.status_code==200
+        native_doc=ezdxf.read(io.StringIO(native_bytes.content.decode("utf-8")))
+        assert native_doc.units==6
+        assert {"WALLS","DOORS","WINDOWS","JAMBS","DIMENSIONS","NOTES"}.issubset({e.dxf.layer for e in native_doc.modelspace()})
+        assert len(native_doc.modelspace().query("DIMENSION"))>=2
+        assert not native_doc.audit().errors
+        note("Structured CAD","Explicit command interpreted; review required; confirmed native layered file persisted and parsed; unauthorized/invalid request rejected")
         cad=check(client.post(base+"/cad/rooms",headers=headers,json={
             "project_id":p,"job_id":j,"room_name":"QA room","exterior_width_m":5,
             "exterior_length_m":4,"wall_thickness_m":0.2}),201).json()

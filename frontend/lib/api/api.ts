@@ -715,6 +715,13 @@ export async function createProjectExport(
 }
 
 
+/** Interpret a bounded room specification without writing geometry. */
+export async function interpretParametricRoom(
+    user: User | null, request: {project_id: string; command: string; mode: "local" | "gemini"}
+) {
+    return apiClient("POST", "/api/v1/cad/rooms/interpret", user, request);
+}
+
 /** Generate genuine project/job-linked dimensioned room geometry from explicit measurements. */
 export async function createParametricRoom(
     user: User | null,

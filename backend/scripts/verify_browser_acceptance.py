@@ -173,6 +173,14 @@ def main():
                     pid,jid=projects[0]
                     page.get_by_label("CAD project",exact=True).select_option(pid)
                     page.get_by_label("CAD job",exact=True).select_option(jid)
+                    page.get_by_label("Interpret room requirements",exact=True).fill("room Browser measured room width 5000 mm length 4 m wall 20 cm; door south at 1 m width 900 mm; window north at 2 m width 1200 mm")
+                    page.get_by_role("button",name="Preview room specification",exact=True).click()
+                    expect(page.get_by_text("Explicit command parsed. Review the populated measurements before generating.",exact=True)).to_be_visible(timeout=60000)
+                    expect(page.get_by_label("Room name",exact=True)).to_have_value("Browser measured room")
+                    expect(page.get_by_label("Exterior width (m)",exact=True)).to_have_value("5")
+                    expect(page.get_by_label("Door clear width",exact=True)).to_have_value("0.9")
+                    expect(page.get_by_label("Window clear width",exact=True)).to_have_value("1.2")
+                    note("Real browser interprets explicit room requirements, populates reviewable fields before generation")
                     page.get_by_role("button",name="Generate and save DXF").click()
                     expect(page.get_by_role("heading",name="Saved drawing")).to_be_visible(timeout=60000)
                     page.get_by_role("button",name="Get authenticated DXF download").click()
@@ -184,6 +192,7 @@ def main():
                     assert raw.status_code==200
                     doc=ezdxf.read(io.StringIO(raw.content.decode("utf-8")))
                     assert doc.header["$INSUNITS"]==6 and len(doc.modelspace().query("DIMENSION"))>=2
+                    assert {"WALLS","DOORS","WINDOWS","DIMENSIONS"}.issubset({e.dxf.layer for e in doc.modelspace()})
                     note("Browser creates real dimensioned DXF and downloads verified private bytes")
                     saved_files=requests.get(API+"/api/v1/files/",headers=headers,params={"job_id":jid},timeout=20)
                     assert saved_files.status_code==200

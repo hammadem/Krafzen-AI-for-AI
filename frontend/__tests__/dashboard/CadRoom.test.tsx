@@ -1,8 +1,8 @@
 import RoomCadPage from "@/app/(dashboard)/workspace/cad/page";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
-const { projects, jobs, createRoom, signedUrl } = vi.hoisted(() => ({
-    projects: vi.fn(), jobs: vi.fn(), createRoom: vi.fn(), signedUrl: vi.fn(),
+const { projects, jobs, createRoom, signedUrl, interpretRoom } = vi.hoisted(() => ({
+    projects: vi.fn(), jobs: vi.fn(), createRoom: vi.fn(), signedUrl: vi.fn(), interpretRoom: vi.fn(),
 }));
 
 vi.mock("@/context/AuthContext", () => ({
@@ -12,7 +12,7 @@ vi.mock("@/context/AuthContext", () => ({
 }));
 vi.mock("@/lib/api/api", () => ({
     getAllProjects: projects, getAllJobs: jobs, getAllFiles: vi.fn().mockResolvedValue({ok:true,data:[]}),
-    createParametricRoom: createRoom, getFileSignedUrl: signedUrl,
+    createParametricRoom: createRoom, getFileSignedUrl: signedUrl, interpretParametricRoom: interpretRoom,
 }));
 
 describe("Measured parametric CAD room workspace", () => {
@@ -21,6 +21,7 @@ describe("Measured parametric CAD room workspace", () => {
             ok: true, data: [{ id: "project-1", input_text: "Residence" }]
         });
         jobs.mockReset().mockResolvedValue({ ok: true, data: [{ id: "job-1" }] });
+        interpretRoom.mockReset().mockResolvedValue({ok:true,data:{requires_confirmation:true,mode:"local",spec:{room_name:"Office",exterior_width_m:5,exterior_length_m:4,wall_thickness_m:.2,openings:[{kind:"door",side:"south",offset_m:1,clear_width_m:.9}]}}});
         createRoom.mockReset().mockResolvedValue({
             ok: true,
             data: {
@@ -67,6 +68,19 @@ describe("Measured parametric CAD room workspace", () => {
         fireEvent.click(screen.getByRole("button", { name: "Get authenticated DXF download" }));
         expect(await screen.findByRole("link", { name: "Download saved DXF" }))
             .toHaveAttribute("href", "https://storage.example/room.dxf?token=valid");
+    });
+
+    it("populates reviewable fields but does not create a file until confirmed", async () => {
+        render(<RoomCadPage />);
+        await waitFor(() => expect(jobs).toHaveBeenCalled());
+        fireEvent.change(screen.getByLabelText("Interpret room requirements"),{target:{value:"room Office width 5 m length 4 m wall 200 mm; door south at 1 m width 900 mm"}});
+        fireEvent.click(screen.getByRole("button",{name:"Preview room specification"}));
+        expect(await screen.findByText(/Explicit command parsed/)).toBeInTheDocument();
+        expect(screen.getByLabelText("Room name")).toHaveValue("Office");
+        expect(screen.getByLabelText("Exterior width (m)")).toHaveValue(5);
+        expect(createRoom).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByRole("button",{name:"Generate and save DXF"}));
+        await waitFor(()=>expect(createRoom).toHaveBeenCalledTimes(1));
     });
 
     it("requires explicit measurements; never invents a room width", async () => {
