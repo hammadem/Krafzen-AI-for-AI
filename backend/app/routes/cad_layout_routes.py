@@ -147,3 +147,49 @@ async def create_layout(payload: CreateLayout,user:dict=Depends(require_auth)):
     except Exception:
         pass
     return {"file":record,"geometry":geometry}
+
+
+class SpaceIfcRequest(BaseModel):
+    expected_source_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    clear_height_m: float = Field(ge=1,le=20,allow_inf_nan=False)
+
+
+@router.post("/{file_id}/space-ifc",status_code=201)
+async def export_space_ifc(file_id:UUID,payload:SpaceIfcRequest,user:dict=Depends(require_auth)):
+    from app.services.parametric_ifc_service import build_space_ifc
+    source,meta=await _layout_source(file_id,user)
+    if payload.expected_source_sha256!=meta["source_sha256"]:
+        raise HTTPException(status_code=409,detail="Reload layout before exporting")
+    try:
+        raw,geometry=await run_in_threadpool(build_space_ifc,meta["spec"],payload.clear_height_m)
+    except ValueError as exc:
+        raise HTTPException(status_code=422,detail="Invalid measured space specification") from exc
+    except (ImportError,RuntimeError) as exc:
+        raise HTTPException(status_code=503,detail="IFC authoring runtime unavailable") from exc
+    project_id=str(source["project_id"])
+    uid=str(user["user_id"])
+    job_id=await resolve_project_source(user,project_id=project_id)
+    client,bucket,region=storage_service.resolve_target_bucket_and_client(None)
+    if region!="global":
+        raise HTTPException(status_code=503,detail="Unexpected IFC storage region")
+    path=f"{uid}/{project_id}/generated/{job_id}/spaces_{uuid4().hex}.ifc"
+    geometry.update(source_sha256=hashlib.sha256(raw).hexdigest(),parent_file_id=str(file_id),
+                    parent_source_sha256=meta["source_sha256"])
+    try:
+        await run_in_threadpool(lambda:client.storage.from_(bucket).upload(path=path,file=raw,
+            file_options={"content-type":"application/octet-stream","upsert":"false"}))
+    except Exception as exc:
+        raise HTTPException(status_code=503,detail="IFC storage unavailable") from exc
+    try:
+        record=await create_file({"job_id":job_id,"project_id":project_id,"bucket":bucket,"path":path,
+            "file_type":"ifc","mime_type":"application/octet-stream","size_bytes":len(raw),
+            "name":meta["spec"]["name"]+" - clear spaces.ifc","import_metadata":geometry,"version":1},user)
+        if not record or not record.get("id") or record.get("error"):
+            raise RuntimeError("IFC metadata unavailable")
+    except Exception as exc:
+        try:
+            await run_in_threadpool(lambda:client.storage.from_(bucket).remove([path]))
+        except Exception:
+            pass
+        raise HTTPException(status_code=503,detail="IFC persistence failed") from exc
+    return {"file":record,"geometry":geometry}
