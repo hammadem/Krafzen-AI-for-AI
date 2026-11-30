@@ -38,6 +38,7 @@ from app.services.activity_service import record_audit_event
 from app.services.cadllm_service import cadllm_service
 from app.services.chat_history_service import chat_history_service
 from app.services.gemini_service import gemini_service
+from app.services.qa_generation import QA_NOTICE, QA_GENERATION_MODE, qa_generation_allowed, synthetic_floor_plan
 from app.services.subscription_service import subscription_service
 
 router = APIRouter()
@@ -187,6 +188,12 @@ async def generate_chat_response(request: ChatRequest, user_data: dict = Depends
     """
     user_id = user_data["user_id"]
 
+    # Never fall back to synthetic output on a provider error. Explicit server opt-in only.
+    synthetic_qa = qa_generation_allowed(settings)
+    if settings.QA_SYNTHETIC_GENERATION and not synthetic_qa:
+        raise HTTPException(status_code=503, detail="Synthetic QA generation requires the isolated QA database")
+    generation_mode = QA_GENERATION_MODE if synthetic_qa else "live"
+
     # 1. Check Request Balance
     balance_info = await subscription_service.check_request_balance(user_id)
     if not balance_info.get("can_make_request"):
@@ -252,6 +259,7 @@ async def generate_chat_response(request: ChatRequest, user_data: dict = Depends
                 "generation_id": generation_id,
                 "session_id": session_id,
                 "jurisdiction": request.jurisdiction,
+                "generation_mode": generation_mode,
             },
         )
 
@@ -259,14 +267,13 @@ async def generate_chat_response(request: ChatRequest, user_data: dict = Depends
         # For now, we are keeping the logic similar to before, focusing on the current message + potential previous image
         
         generation_stage = "prompt_enhancement"
-        if not cadllm_service:
-             raise HTTPException(status_code=503, detail="CADLLM Service Unavailable")
-        
-        dxf_instruction = request.message
-        
-        # Use CADLLM to generate DSL Spec
-        logger.info("Generating CADLLM response")
-        cad_dsl = await cadllm_service.enhance_prompt(dxf_instruction)
+        if synthetic_qa:
+            cad_dsl = QA_NOTICE
+        else:
+            if not cadllm_service:
+                raise HTTPException(status_code=503, detail="CADLLM Service Unavailable")
+            logger.info("Generating CADLLM response")
+            cad_dsl = await cadllm_service.enhance_prompt(request.message)
         
         if not cad_dsl:
             raise HTTPException(status_code=500, detail="CADLLM returned empty response")
@@ -274,7 +281,7 @@ async def generate_chat_response(request: ChatRequest, user_data: dict = Depends
         drawing_standard = "US_RESIDENTIAL" if request.jurisdiction == "US_IRC_BASELINE" else None
 
         # 4. Image Generation (Gemini) with Context
-        logger.info("Generating Image with Gemini")
+        logger.info("Generating image in mode %s", generation_mode)
         
         # Try to find previous image in DB history for this session
         previous_image_url = request.previous_image_url
@@ -292,12 +299,16 @@ async def generate_chat_response(request: ChatRequest, user_data: dict = Depends
 
         compliance_payload: dict[str, Any] | None = None
         run_compliance = (
-            settings.COMPLIANCE_US_IRC_ENABLED
+            not synthetic_qa
+            and settings.COMPLIANCE_US_IRC_ENABLED
             and request.jurisdiction == "US_IRC_BASELINE"
             and gemini_service is not None
         )
 
-        if run_compliance:
+        if synthetic_qa:
+            generation_stage = "synthetic_qa_fixture"
+            image_url = await run_in_threadpool(synthetic_floor_plan)
+        elif run_compliance:
             review_id = str(uuid4())
             await record_audit_event(
                 action="ai.review_started",
@@ -430,6 +441,8 @@ async def generate_chat_response(request: ChatRequest, user_data: dict = Depends
                 "generation_id": generation_id,
                 "session_id": session_id,
                 "assistant_message_id": message_id,
+                "generation_mode": generation_mode,
+                "engineering_accuracy_verified": False,
             },
         )
 
@@ -456,6 +469,7 @@ async def generate_chat_response(request: ChatRequest, user_data: dict = Depends
             remaining_minutes=legacy_balance,  # Legacy field
             request_balance=new_balance_info,  # New request-based balance
             compliance=compliance_payload,
+            generation_mode=generation_mode,
         )
 
     except HTTPException:

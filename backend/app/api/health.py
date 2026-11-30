@@ -41,6 +41,21 @@ async def health_check():
             "db": "unreachable",
         }
 
+@router.get("/qa-generation")
+async def qa_generation_status():
+    """Describe the isolated fixture mode without claiming live AI readiness."""
+    from app.services.qa_generation import qa_generation_allowed
+
+    active = qa_generation_allowed(settings)
+    return {
+        "mode": "synthetic_qa" if active else "live",
+        "fixture_enabled": active,
+        "configuration_valid": not settings.QA_SYNTHETIC_GENERATION or active,
+        "live_ai_verified": False,
+        "engineering_accuracy_verified": False,
+    }
+
+
 @router.get("/ready")
 async def readiness_check():
     """503 unless essential connected dependencies are usable.

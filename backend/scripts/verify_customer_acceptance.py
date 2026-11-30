@@ -134,6 +134,34 @@ def main():
         paid_fixture(uid)
         paid_fixture(other_uid)
 
+        # Explicit fixture mode runs through real chat, project and export code.
+        # Existing provider mocks are not used, and the QA balance stays local.
+        from app.core.config import settings
+        original_qa = settings.QA_SYNTHETIC_GENERATION
+        try:
+            settings.QA_SYNTHETIC_GENERATION = True
+            check(client.post(base+"/chat/generate", json={"message":"QA fixture"}),401)
+            result = check(client.post(base+"/chat/generate", headers=headers,
+                json={"message":"Synthetic workflow QA sample only",
+                      "jurisdiction":"US_IRC_BASELINE"})).json()
+            assert result["generation_mode"] == "synthetic_qa"
+            assert result["compliance"] is None
+            assert "NOT AI-GENERATED" in result["validated_response"]
+            uri = result["image_url"]
+            assert uri.startswith("data:image/png;base64,")
+            sid = result["session_id"]
+            saved = check(client.get(base+"/chat/history/"+sid,headers=headers)).json()["messages"]
+            assert any(m["role"]=="assistant" and m["image_url"]==uri and
+                       "NOT AI-GENERATED" in m["content"] for m in saved)
+            check(client.get(base+"/chat/history/"+sid,headers=other),403)
+            artifact = check(client.post(base+"/chat/design-file", headers=headers,
+                json={"image_url":uri,"file_type":"dxf"}))
+            parsed = ezdxf.read(io.StringIO(artifact.content.decode("utf-8",errors="replace")))
+            assert len(parsed.modelspace()) > 0
+            note("Synthetic QA","Credential-free chat fixture persisted and reopened; actual local raster-to-DXF parsed; cross-account denial; no live AI or compliance claim")
+        finally:
+            settings.QA_SYNTHETIC_GENERATION = original_qa
+
         def project(name):
             p = check(client.post(base+"/projects/", headers=headers,json={"input_text":name}),201).json()["id"]
             j = check(client.post(base+"/jobs/",headers=headers,json={"project_id":p}),201).json()["id"]
