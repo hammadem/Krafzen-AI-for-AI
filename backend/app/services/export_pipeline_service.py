@@ -84,8 +84,8 @@ def _read_bounded(path: str, export_format: str) -> bytes:
 
 async def _load_imported_dxf(
     job: dict[str, Any], project_id: str, user_id: str,
-) -> tuple[bytes, str, int]:
-    """Read a verified imported DXF from the same source job/project.
+) -> tuple[bytes, str, int, str]:
+    """Read a genuine imported or native generated DXF from the same project.
 
     Never use a caller-provided storage path or fetch an external URL.
     Return original bytes unchanged so DXF layers, coordinates, dimensional
@@ -118,14 +118,15 @@ async def _load_imported_dxf(
     if not source_job or str(source_job.get("project_id") or "") != project_id:
         raise PermissionError("Source job does not belong to the export project")
 
-    file_res = await run_in_threadpool(
-        lambda: db.table("files")
-        .select("id,project_id,job_id,file_type,bucket,path,size_bytes,archived_at")
-        .eq("job_id", source_job_id)
-        .eq("file_type", "dxf")
-        .limit(101)
-        .execute()
-    )
+    def source_query():
+        query = (db.table("files")
+            .select("id,project_id,job_id,file_type,bucket,path,size_bytes,archived_at,import_metadata")
+            .eq("job_id", source_job_id).eq("file_type", "dxf"))
+        if selected_file_id:
+            query = query.eq("id", selected_file_id)
+        return query.limit(101).execute()
+
+    file_res = await run_in_threadpool(source_query)
     candidates = file_res.data if file_res and file_res.data else []
     if selected_file_id:
         matches = [
@@ -142,19 +143,24 @@ async def _load_imported_dxf(
             "Source job must contain one unambiguous DXF, or select a source_file_id"
         )
 
-    expected_prefix = f"{user_id}/{project_id}/imports/{source_job_id}/"
+    imported_prefix = f"{user_id}/{project_id}/imports/{source_job_id}/"
+    generated_prefix = f"{user_id}/{project_id}/generated/{source_job_id}/"
     storage_client, bucket_name, region = (
         storage_service.resolve_target_bucket_and_client(None)
     )
     path = source.get("path")
+    native = isinstance(path, str) and path.startswith(generated_prefix)
+    native_metadata = source.get("import_metadata")
+    if native and (not isinstance(native_metadata, dict) or native_metadata.get("generation_method") not in {"parametric_room_v1", "parametric_layout_v1"} or native_metadata.get("engineering_accuracy_verified") is not False or native_metadata.get("requires_professional_review") is not True):
+        raise PermissionError("Unverified native DXF source provenance")
     if (
         str(source.get("job_id") or "") != source_job_id
-        or str(source.get("project_id") or "") != project_id
+        or (source.get("project_id") is not None and str(source["project_id"]) != project_id)
         or source.get("archived_at") is not None
         or str(source.get("bucket") or "") != bucket_name
         or region != "global"
         or not isinstance(path, str)
-        or not path.startswith(expected_prefix)
+        or not path.startswith((imported_prefix, generated_prefix))
         or not path.lower().endswith(".dxf")
         or chr(92) in path
         or any(segment in ("", ".", "..") for segment in path.split("/"))
@@ -171,6 +177,12 @@ async def _load_imported_dxf(
         raise RuntimeError("DXF source is empty, oversized or inaccessible")
     if len(raw) != size:
         raise RuntimeError("DXF source bytes do not match persisted file size")
+    if native:
+        from hashlib import sha256
+        from hmac import compare_digest
+        digest = native_metadata.get("source_sha256")
+        if not isinstance(digest, str) or not compare_digest(digest, sha256(raw).hexdigest()):
+            raise RuntimeError("Native DXF source integrity check failed")
     if raw.startswith(b"AutoCAD Binary DXF") or bytes([0]) in raw[:1024]:
         raise RuntimeError("Binary DXF is not supported")
 
@@ -192,7 +204,7 @@ async def _load_imported_dxf(
     except (ezdxf.DXFError, UnicodeError, TypeError, ValueError, OSError) as exc:
         raise RuntimeError("Imported DXF source could not be parsed") from exc
 
-    return raw, str(source["id"]), source_units
+    return raw, str(source["id"]), source_units, ("verified_native_dxf" if native else "verified_imported_dxf")
 
 
 async def _convert_imported_dxf_to_dwg(raw: bytes) -> bytes:
@@ -282,14 +294,13 @@ async def run_export_generation(job: dict[str, Any]) -> dict[str, Any]:
     source_file_id = None
     units = None
     if job.get("source_job_id") and export_format in ("dxf", "dwg"):
-        original_dxf, source_file_id, units = await _load_imported_dxf(
+        original_dxf, source_file_id, units, generation_method = await _load_imported_dxf(
             job, project_id, user_id
         )
         file_bytes = (
             original_dxf if export_format == "dxf"
             else await _convert_imported_dxf_to_dwg(original_dxf)
         )
-        generation_method = "verified_imported_dxf"
     else:
         # Project image conversion remains a separate, explicitly unscaled
         # reference path and is never described as dimensionally certified.

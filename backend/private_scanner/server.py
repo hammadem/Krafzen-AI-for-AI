@@ -37,6 +37,11 @@ def run_scan(path):
         raise RuntimeError("Scanner failure")
     return ("clean" if result.returncode==0 else "rejected"),version
 
+@app.get("/healthz")
+async def liveness():
+    """Process liveness only; authenticated /health performs genuine scanner self-test."""
+    return {"status":"alive"}
+
 @app.get("/health")
 async def health(authorization:str|None=Header(default=None)):
     authorize(authorization)

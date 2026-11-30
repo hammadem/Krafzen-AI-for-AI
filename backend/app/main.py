@@ -118,13 +118,22 @@ async def lifespan(app: FastAPI):
     worker_enabled = os.getenv("KRAFZEN_EXPORT_WORKER_ENABLED", "").strip().lower() in {
         "1", "true", "yes"
     }
-    if worker_enabled and settings.SUPABASE_URL and settings.SUPABASE_SERVICE_ROLE_KEY:
+    from app.services.qa_generation import qa_database_allowed
+    qa_worker_allowed = (
+        worker_enabled and qa_database_allowed(settings)
+        and bool(settings.SUPABASE_SERVICE_ROLE_KEY)
+        and os.getenv("CURRENT_REGION_CODE", "") == "global"
+        and os.getenv("WORKER_POOL_NAME", "") == "render-default-nodes"
+        and os.getenv("KRAFZEN_EXPORT_WORKER_CONCURRENCY", "1") == "1"
+    )
+    if qa_worker_allowed:
         poll_task = asyncio.create_task(_poll_export_jobs())
-        logger.info("[startup] Export worker explicitly enabled")
+        logger.info("[startup] Isolated QA API export worker enabled")
     elif worker_enabled:
-        logger.error("[startup] Export worker requested but Supabase credentials are missing")
+        logger.error("[startup] API export poller rejected: only isolated QA global single-job processing is allowed")
     else:
         logger.info("[startup] Export worker disabled by default (safe API-only mode)")
+    app.state.qa_export_worker_task = poll_task
 
     yield
 

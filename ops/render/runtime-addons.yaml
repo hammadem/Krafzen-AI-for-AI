@@ -1,0 +1,55 @@
+# Optional isolated supporting services. Review Render's paid plan before applying.
+# Bind the worker only to the intended database; never share staging and production.
+# The scanner is HTTPS-accessible but token-authenticated; it has no storage/database credentials.
+services:
+  - type: web
+    name: krafzen-malware-scanner
+    runtime: docker
+    region: virginia
+    plan: 2c-4g
+    dockerfilePath: ./backend/private_scanner/Dockerfile
+    dockerContext: ./backend/private_scanner
+    autoDeployTrigger: off
+    healthCheckPath: /healthz
+    envVars:
+      - key: PRIVATE_SCANNER_TOKEN
+        sync: false
+  - type: worker
+    name: krafzen-global-export-worker
+    runtime: python
+    region: virginia
+    plan: 1c-2g
+    autoDeployTrigger: off
+    buildCommand: bash backend/render_build_native.sh
+    startCommand: cd backend && export PATH="$PWD/bin/bin:$PATH" && exec python -m app.export_worker
+    envVars:
+      - key: ENVIRONMENT
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_PROJECT_ID
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: KRAFZEN_WORKER_EXPECTED_SUPABASE_URL
+        sync: false
+      - key: KRAFZEN_DEDICATED_EXPORT_WORKER
+        value: "1"
+      - key: KRAFZEN_EXPORT_WORKER_ENABLED
+        value: "0"
+      - key: CURRENT_REGION_CODE
+        value: global
+      - key: WORKER_POOL_NAME
+        value: render-default-nodes
+      - key: KRAFZEN_EXPORT_WORKER_CONCURRENCY
+        value: "1"
+      - key: DWG_CONVERTER_TYPE
+        value: LIBREDWG
+      - key: DWG_BUILD_LIBREDWG
+        value: "true"
+      - key: QA_SYNTHETIC_GENERATION
+        value: "false"
+      - key: GEMINI_ALLOW_PAID_IMAGE_GENERATION
+        value: "false"
+      - key: GEMINI_ALLOW_PAID_ROOM_INTERPRETATION
+        value: "false"
