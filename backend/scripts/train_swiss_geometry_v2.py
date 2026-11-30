@@ -50,7 +50,8 @@ def external_rows():
             for entity in sorted(model.by_type(typ),key=lambda e:e.id())[:120]:
                 if eligible>=60:break
                 try:
-                    mesh=ifcopenshell.geom.create_shape(settings,entity).geometry
+                    shape=ifcopenshell.geom.create_shape(settings,entity)
+                    mesh=shape.geometry
                     vertices=np.asarray(mesh.verts,dtype=float).reshape(-1,3)
                     if len(vertices)<3 or not np.isfinite(vertices).all():raise ValueError("Invalid mesh")
                     footprint=MultiPoint(vertices[:,:2]).convex_hull
@@ -78,7 +79,8 @@ def main():
     rows,sha,invalid=collect(a.archive)
     train=[r for r in rows if r["split"]=="train"];test=[r for r in rows if r["split"]=="test"]
     dev=[r for r in train if int(hashlib.sha256(("v2-dev:"+r["group"]).encode()).hexdigest()[:8],16)%5==0]
-    fit=[r for r in train if r["group"] not in {d["group"] for d in dev}]
+    dev_groups={d["group"] for d in dev}
+    fit=[r for r in train if r["group"] not in dev_groups]
     assert min(len(fit),len(dev),len(test))>100
     assert not {r["group"] for r in fit}&{r["group"] for r in dev}
     assert not {r["group"] for r in train}&{r["group"] for r in test}
