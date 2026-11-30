@@ -87,7 +87,7 @@ def main():
             "name":"synthetic-worker-fixture.dxf","version":1}).execute()
         return pid,jid,row.data[0]["id"],raw
 
-    def finish(eid, pid, fid, raw, headers, outsider, log):
+    def finish(eid, pid, fid, raw, headers, outsider, log, *, units=4, method="verified_imported_dxf"):
         route=API+"/api/v1/exports/"+eid
         assert check(requests.get(route,headers=headers,timeout=20))["status"]=="queued"
         assert requests.get(route,headers=outsider,timeout=20).status_code in (403,404)
@@ -117,7 +117,8 @@ def main():
             data=requests.get(url,timeout=20)
             assert data.status_code==200 and data.content==raw
             parsed=ezdxf.read(io.StringIO(data.content.decode("utf-8")))
-            assert parsed.header["$INSUNITS"]==4 and len(parsed.modelspace().query("LINE"))==1
+            assert parsed.header["$INSUNITS"]==units and len(parsed.modelspace().query("LINE"))>=1
+            assert record["metadata"]["generation_method"]==method
             return record
         finally:
             worker.terminate()
@@ -142,6 +143,22 @@ def main():
                 "idempotency_key":str(uuid4()),"metadata":{"source_file_id":fid}},timeout=20),201)
             finish(queued["id"],pid,fid,raw,headers,browser_headers,worker_log)
             note("API queue, independent worker, real FK-compatible artifact, exact DXF bytes, units and cross-account denial verified")
+            native_project=check(requests.post(API+"/api/v1/projects/",headers=headers,json={"input_text":"Native generated CAD worker acceptance"},timeout=20),201)["id"]
+            native_job=check(requests.post(API+"/api/v1/jobs/",headers=headers,json={"project_id":native_project},timeout=20),201)["id"]
+            generated=check(requests.post(API+"/api/v1/cad/rooms",headers=headers,json={
+                "project_id":native_project,"job_id":native_job,"room_name":"Native office",
+                "exterior_width_m":5,"exterior_length_m":4,"wall_thickness_m":.2,
+                "openings":[{"kind":"door","side":"south","offset_m":1,"clear_width_m":.9}]},timeout=20),201)
+            native=generated["file"]
+            native_raw=local.storage.from_(native["bucket"]).download(native["path"])
+            native_doc=ezdxf.read(io.StringIO(native_raw.decode("utf-8")))
+            assert native_doc.units==6 and len(native_doc.modelspace().query("DIMENSION"))==2
+            native_export=check(requests.post(API+"/api/v1/exports/",headers=headers,json={
+                "project_id":native_project,"source_job_id":native_job,"format":"dxf",
+                "idempotency_key":str(uuid4()),"metadata":{"source_file_id":native["id"]}},timeout=20),201)
+            finish(native_export["id"],native_project,native["id"],native_raw,headers,browser_headers,worker_log,units=6,method="verified_native_dxf")
+            note("Native generated drawing exported by real independent worker; exact bytes, dimension entities, units, provenance and cross-account denial verified")
+
             pid,jid,fid,raw=seed(bid,browser_headers,"Isolated browser worker synthetic fixture")
             frontend=subprocess.Popen(["npm","run","dev","--","--hostname","127.0.0.1"],cwd=ROOT/"frontend",env=public_env,stdout=web_log,stderr=subprocess.STDOUT)
             processes.append(frontend)
