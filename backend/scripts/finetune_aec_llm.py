@@ -62,8 +62,18 @@ def main():
                 external_sources.append({"name":name,"sha256":digest,"source":REPOSITORY,"revision":REVISION,"license":"MIT","license_url":LICENSE_URL,"attribution":"Copyright (c) 2021 magnetar-io"})
         if not external:raise ValueError("No independent reference cases")
     args.output_dir.mkdir(parents=True,exist_ok=True)
-    tokenizer=AutoTokenizer.from_pretrained(BASE,revision=REVISION,trust_remote_code=False)
-    model=AutoModelForCausalLM.from_pretrained(BASE,revision=REVISION,trust_remote_code=False,
+    from huggingface_hub import snapshot_download
+    source=Path(snapshot_download(repo_id=BASE,revision=REVISION,
+        allow_patterns=["config.json","generation_config.json","tokenizer.json","tokenizer_config.json",
+                        "special_tokens_map.json","vocab.json","merges.txt","model.safetensors","model.safetensors.index.json","model-*.safetensors"],
+        max_workers=2))
+    config=json.loads((source/"config.json").read_text())
+    if not isinstance(config.get("model_type"),str) or not config["model_type"]:
+        raise ValueError("Pinned upstream config lacks model_type; refusing to invent architecture")
+    if not list(source.glob("*.safetensors")):raise ValueError("Pinned safetensors unavailable")
+    print("PINNED BASE CONFIG",config["model_type"],"revision",REVISION,flush=True)
+    tokenizer=AutoTokenizer.from_pretrained(source,local_files_only=True,trust_remote_code=False)
+    model=AutoModelForCausalLM.from_pretrained(source,local_files_only=True,trust_remote_code=False,
         use_safetensors=True,torch_dtype=torch.float32)
     def prompt_text(row):
         return tokenizer.apply_chat_template([{"role":"user","content":row["prompt"]}],tokenize=False,add_generation_prompt=True)
