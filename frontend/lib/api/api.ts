@@ -740,7 +740,7 @@ export async function createProjectExport(
 
 /** Interpret a bounded room specification without writing geometry. */
 export async function interpretParametricRoom(
-    user: User | null, request: {project_id: string; command: string; mode: "local" | "gemini"}
+    user: User | null, request: {project_id: string; command: string; mode: "local" | "gemini" | "auto"}
 ) {
     return apiClient("POST", "/api/v1/cad/rooms/interpret", user, request);
 }
