@@ -65,6 +65,20 @@ async def drawing_preview(file_id: UUID, user: dict = Depends(require_auth)):
     )
 
 
+@router.get("/files/{file_id}/layers")
+async def drawing_layers(file_id: UUID, user: dict = Depends(require_auth)):
+    from app.services.dxf_layer_viewer import inspect_drawing
+    record = await _owned_dxf_record(str(file_id), user)
+    raw = await _read_dxf(str(file_id), str(record["project_id"]), user)
+    try:
+        data = await asyncio.wait_for(run_in_threadpool(inspect_drawing, raw), timeout=30)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except TimeoutError as exc:
+        raise HTTPException(status_code=503, detail="Drawing inspection timed out") from exc
+    return {**data, "file_id":str(file_id), "version":int(record.get("version") or 1)}
+
+
 @router.get("/files/{file_id}/findings")
 async def drawing_findings(file_id: UUID, user: dict = Depends(require_auth)):
     record = await _owned_dxf_record(str(file_id), user)

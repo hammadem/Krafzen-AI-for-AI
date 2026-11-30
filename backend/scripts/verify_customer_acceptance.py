@@ -476,6 +476,13 @@ def main():
         assert check(client.get(base+"/jobs/",headers=headers,params={"project_id":fresh})).json()==[]
         new_room=check(client.post(base+"/cad/rooms",headers=headers,json=simple_room),201).json()["file"]
         assert new_room["job_id"] and new_room["project_id"]==fresh
+        layers=check(client.get(base+"/reviews/files/"+new_room["id"]+"/layers",headers=headers)).json()
+        assert layers["file_id"]==new_room["id"] and layers["insunits"]==6
+        assert {"WALLS","DIMENSIONS","NOTES"}.issubset({row["name"] for row in layers["layers"]})
+        assert layers["engineering_accuracy_verified"] is False
+        assert client.get(base+"/reviews/files/"+new_room["id"]+"/layers",headers=other).status_code in (403,404)
+        note("CAD layer viewer","Actual private saved geometry inspected with real layers, units, and cross-account denial")
+
         catalog=check(client.get(base+"/files/project/"+fresh,headers=headers)).json()
         assert [row["id"] for row in catalog]==[new_room["id"]]
         check(client.get(base+"/files/project/"+fresh,headers=other),404)

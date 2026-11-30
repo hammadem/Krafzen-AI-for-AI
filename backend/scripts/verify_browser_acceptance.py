@@ -194,6 +194,16 @@ def main():
                     assert doc.header["$INSUNITS"]==6 and len(doc.modelspace().query("DIMENSION"))>=2
                     assert {"WALLS","DOORS","WINDOWS","DIMENSIONS"}.issubset({e.dxf.layer for e in doc.modelspace()})
                     note("Browser creates real dimensioned DXF and downloads verified private bytes")
+                    viewport=page.get_by_role("img",name="Native CAD layer viewport")
+                    expect(viewport).to_be_visible(timeout=60000)
+                    expect(page.get_by_role("checkbox",name="WALLS",exact=True)).to_be_checked()
+                    before=viewport.locator("polyline,polygon,circle,text").count()
+                    page.get_by_role("checkbox",name="WALLS",exact=True).uncheck()
+                    assert viewport.locator("polyline,polygon,circle,text").count()<before
+                    page.get_by_role("button",name="Show all",exact=True).click()
+                    assert viewport.locator("polyline,polygon,circle,text").count()==before
+                    note("Real browser inspects saved DXF and toggles actual wall geometry, restores all layers")
+
                     saved_files=requests.get(API+"/api/v1/files/project/"+pid,headers=headers,timeout=20)
                     assert saved_files.status_code==200
                     fid=next(row["id"] for row in saved_files.json() if row["name"]=="Browser measured room.dxf")
