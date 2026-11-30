@@ -311,7 +311,9 @@ def main():
         assert invite["email_delivery"]=="not_configured"
         check(client.post(workspace+"/invites/"+invite["id"]+"/email",headers=other),403)
         assert check(client.post(workspace+"/invites/"+invite["id"]+"/email",headers=headers)).json()["email_delivery"]=="not_configured"
-        note("Email","Real invitation email retry reports missing provider configuration and denies non-owner; no external mail sent")
+        invite_list=check(client.get(workspace+"/invites",headers=headers)).json()
+        assert any(row["id"]==invite["id"] and row["email_delivery"]=="not_configured" for row in invite_list)
+        note("Email","Real invitation email retry and reloaded persisted missing configuration status; denies non-owner; no external mail sent")
         check(client.post(workspace+"/invites",headers=headers,
             json={"email":invite_email,"role":"viewer"}),409)
         revoke_path = workspace+"/invites/"+invite["id"]+"/revoke"
