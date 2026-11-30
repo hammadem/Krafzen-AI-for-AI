@@ -10,7 +10,7 @@ vi.mock("@/context/AuthContext", () => ({
 }));
 vi.mock("@/lib/api/utils", () => ({ getApiBaseUrl: () => "https://api.example.test" }));
 vi.mock("@/lib/api/api", () => ({
-    getAllProjects: projects, getAllJobs: jobs, getAllFiles: files,
+    getAllProjects: projects, getAllJobs: jobs, getProjectFiles: files,
     getDrawingRedlines: redlines, createDrawingRedline: create, updateDrawingRedline: update,
 }));
 
