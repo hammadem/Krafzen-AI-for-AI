@@ -14,6 +14,7 @@ from app.services.project_source_service import resolve_project_source
 from app.services.activity_service import record_audit_event
 from app.services.parametric_layout_service import LayoutSpec, build_layout_dxf
 from app.services.layout_packing_service import PackingSpec, propose_packed_layout
+from app.services.parametric_ifc_service import WallModelOptions
 from app.utils.storage_service import storage_service
 
 router = APIRouter(prefix="/cad/layouts", tags=["Native CAD Layouts"])
@@ -167,6 +168,7 @@ async def create_layout(payload: CreateLayout,user:dict=Depends(require_auth)):
 class SpaceIfcRequest(BaseModel):
     expected_source_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     clear_height_m: float = Field(ge=1,le=20,allow_inf_nan=False)
+    wall_options: WallModelOptions | None = None
 
 
 @router.post("/{file_id}/space-ifc",status_code=201)
@@ -176,7 +178,7 @@ async def export_space_ifc(file_id:UUID,payload:SpaceIfcRequest,user:dict=Depend
     if payload.expected_source_sha256!=meta["source_sha256"]:
         raise HTTPException(status_code=409,detail="Reload layout before exporting")
     try:
-        raw,geometry=await run_in_threadpool(build_space_ifc,meta["spec"],payload.clear_height_m)
+        raw,geometry=await run_in_threadpool(build_space_ifc,meta["spec"],payload.clear_height_m,payload.wall_options.model_dump() if payload.wall_options else None)
     except ValueError as exc:
         raise HTTPException(status_code=422,detail="Invalid measured space specification") from exc
     except (ImportError,RuntimeError) as exc:
@@ -198,7 +200,7 @@ async def export_space_ifc(file_id:UUID,payload:SpaceIfcRequest,user:dict=Depend
     try:
         record=await create_file({"job_id":job_id,"project_id":project_id,"bucket":bucket,"path":path,
             "file_type":"ifc","mime_type":"application/octet-stream","size_bytes":len(raw),
-            "name":meta["spec"]["name"]+" - clear spaces.ifc","import_metadata":geometry,"version":1},user)
+            "name":meta["spec"]["name"]+(" - spaces and walls.ifc" if payload.wall_options else " - clear spaces.ifc"),"import_metadata":geometry,"version":1},user)
         if not record or not record.get("id") or record.get("error"):
             raise RuntimeError("IFC metadata unavailable")
     except Exception as exc:
