@@ -61,6 +61,16 @@ async def interpret_room(payload: RoomInterpretRequest, user: dict = Depends(req
         else:
             if settings.QA_SYNTHETIC_GENERATION:
                 raise HTTPException(status_code=503, detail="Paid room interpretation is unavailable in synthetic QA mode")
+            if not settings.GEMINI_ALLOW_PAID_ROOM_INTERPRETATION or not settings.GEMINI_API_KEY:
+                raise HTTPException(status_code=503, detail="Paid Gemini text interpretation is not enabled")
+            # Reserve one package request atomically before a potentially billable
+            # external attempt; concurrent requests cannot overspend the quota.
+            # This mode is disabled by default and has no automatic retry.
+            from app.services.subscription_service import subscription_service
+            try:
+                await subscription_service.deduct_request(user["user_id"])
+            except ValueError as exc:
+                raise HTTPException(status_code=402, detail="Insufficient package requests for paid interpretation") from exc
             spec, geometry = await interpret_with_gemini(payload.command, settings)
     except ValueError as exc:
         # Pydantic validation errors can contain input; do not echo provider payloads.
