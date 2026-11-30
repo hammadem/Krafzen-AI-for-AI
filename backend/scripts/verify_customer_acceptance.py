@@ -532,6 +532,9 @@ def main():
         assert check(client.get(layout_path+"/"+layout_id+"/spec",headers=headers)).json()["source_sha256"]==source["source_sha256"]
         interpreted=check(client.post(layout_path+"/interpret",headers=headers,json={"project_id":p,"command":"layout Measured office; room A at x 0 m y 0 m width 5000 mm length 4 m wall 200 mm; room B at x 5 m y 0 m width 4 m length 4 m wall 200 mm"})).json()
         assert interpreted["requires_confirmation"] and interpreted["geometry"]["room_count"]==2
+        arranged=check(client.post(layout_path+"/arrange",headers=headers,json={"project_id":p,"spec":{"name":"Arranged QA","envelope_width_m":10,"envelope_length_m":5,"gap_m":1,"rooms":[{"room_name":"A","exterior_width_m":5,"exterior_length_m":4,"wall_thickness_m":.2},{"room_name":"B","exterior_width_m":4,"exterior_length_m":4,"wall_thickness_m":.2}]}})).json()
+        assert arranged["requires_confirmation"] and arranged["geometry"]["spec"]["rooms"][1]["x_m"]==6
+
         model=check(client.post(layout_path+"/"+layout_id+"/space-ifc",headers=headers,json={"expected_source_sha256":source["source_sha256"],"clear_height_m":2.8}),201).json()
         model_id=model["file"]["id"]
         assert model["geometry"]["space_count"]==2
