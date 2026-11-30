@@ -203,6 +203,21 @@ def main():
                     page.get_by_role("button",name="Show all",exact=True).click()
                     assert viewport.locator("polyline,polygon,circle,text").count()==before
                     note("Real browser inspects saved DXF and toggles actual wall geometry, restores all layers")
+                    inspector=page.get_by_label("Native drawing inspection",exact=True)
+                    expect(inspector).to_have_count(1)
+                    handle=inspector.get_by_label("Selected entity",exact=True).locator("option").nth(1).get_attribute("value")
+                    assert handle
+                    inspector.get_by_label("Selected entity",exact=True).select_option(handle)
+                    inspector.get_by_label("Edit action",exact=True).select_option("copy")
+                    inspector.get_by_label("X displacement",exact=True).fill("0.3")
+                    inspector.get_by_label("Y displacement",exact=True).fill("0.2")
+                    inspector.get_by_role("button",name="Preview geometry edit",exact=True).click()
+                    expect(inspector.get_by_text("Preview only — original drawing unchanged.",exact=True)).to_be_visible(timeout=60000)
+                    inspector.get_by_role("button",name="Confirm and save drawing revision",exact=True).click()
+                    expect(inspector.get_by_text("Drawing revision saved. Original retained.",exact=True)).to_be_visible(timeout=60000)
+                    expect(inspector.get_by_role("img",name="Native CAD layer viewport")).to_be_visible(timeout=60000)
+                    note("Real browser selects native DXF entity, previews copy and saves immutable revision")
+
 
                     saved_files=requests.get(API+"/api/v1/files/project/"+pid,headers=headers,timeout=20)
                     assert saved_files.status_code==200
