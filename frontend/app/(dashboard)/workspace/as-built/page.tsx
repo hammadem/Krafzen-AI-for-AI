@@ -198,7 +198,7 @@ export default function AsBuiltPage() {
                         <section className="space-y-4 rounded-xl border border-white/10 p-5">
                             <h2 className="font-semibold">Select two saved DXF drawings</h2>
                             <label className="block text-sm">Project
-                                <select aria-label="Comparison project" value={project} onChange={(e)=>{setProject(e.target.value);setFiles([]);setOriginal("");setRevised("");setHistory([]);setSelected(null);}}
+                                <select aria-label="Comparison project" value={project} onChange={(e)=>{if(e.target.value===project)return;setProject(e.target.value);setFiles([]);setOriginal("");setRevised("");setHistory([]);setSelected(null);}}
                                     className="mt-2 w-full rounded-lg bg-slate-900 border border-white/20 p-2">
                                     <option value="">{projects.length?"Choose a project":"No projects"}</option>
                                     {projects.map((p) => <option key={p.id} value={p.id}>{p.title || p.input_text || "Untitled project"}</option>)}
