@@ -46,6 +46,8 @@ def edit_dxf(raw, operation):
         doc=ezdxf.read(StringIO(text))
     except Exception as exc:
         raise ValueError("Unable to open source drawing") from exc
+    if doc.dxfversion < "AC1021":
+        raise ValueError("Save the source as DXF 2007 or newer before native editing")
     m=doc.modelspace()
     if op.layer:
         if not re.fullmatch(r"[A-Za-z0-9_ .-]{1,80}",op.layer) or not op.layer.strip():
