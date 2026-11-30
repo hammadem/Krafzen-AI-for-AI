@@ -1,0 +1,33 @@
+name: Swiss eight-class context quality gates
+on:
+  push:
+    branches: ['exp/model-quality-gates-v3-20261130']
+    paths: ['backend/scripts/train_swiss_context_v3.py','.github/workflows/swiss-context-v3.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: swiss-context-v3-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  context:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install shapely==2.1.2 scikit-learn==1.6.1 numpy==2.2.5
+      - name: Fetch pinned licensed archive
+        run: curl --fail --location --proto '=https' --connect-timeout 30 --max-time 1500 --retry 1 --max-filesize 1000000000 -o /tmp/swiss.zip 'https://zenodo.org/records/7788422/files/swiss-dwellings-v3.0.0.zip?download=1'
+      - name: Train and evaluate new site-disjoint context classifier
+        run: python backend/scripts/train_swiss_context_v3.py --archive /tmp/swiss.zip --out /tmp/swiss-context
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: swiss-context-v3-evidence
+          path: /tmp/swiss-context/
+          retention-days: 7
+      - name: Require external-publisher validation as well as fresh-site metrics
+        run: python -c 'import json; r=json.load(open("/tmp/swiss-context/evaluation.json")); assert r["eligible_for_review"],r["gates"]'
