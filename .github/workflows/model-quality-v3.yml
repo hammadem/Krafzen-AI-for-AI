@@ -1,0 +1,52 @@
+name: Experimental model quality gates V3
+on:
+  push:
+    branches: ["exp/model-quality-gates-20261130"]
+    paths: ["backend/scripts/finetune_aec_llm_v3.py","backend/scripts/model_quality_sources.py","backend/scripts/train_ifc_geometry_v3.py",".github/workflows/model-quality-v3.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: quality-v3-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  language:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      TOKENIZERS_PARALLELISM: "false"
+      OMP_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: |
+          pip install --index-url https://download.pytorch.org/whl/cpu torch==2.6.0
+          pip install transformers==4.51.3 peft==0.15.2 accelerate==1.6.0 ifcopenshell==0.9.0.post1 requests==2.34.2 huggingface-hub==0.36.2
+      - run: python backend/scripts/finetune_aec_llm_v3.py --output-dir /tmp/language-v3 --steps 512
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: language-v3-quality-evidence
+          path: /tmp/language-v3
+          retention-days: 14
+          if-no-files-found: warn
+  geometry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install ifcopenshell==0.9.0.post1 requests==2.34.2 numpy==2.2.5 shapely==2.1.2 scikit-learn==1.6.1
+      - run: python backend/scripts/train_ifc_geometry_v3.py --output-dir /tmp/geometry-v3
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: geometry-v3-quality-evidence
+          path: /tmp/geometry-v3
+          retention-days: 14
+          if-no-files-found: warn
