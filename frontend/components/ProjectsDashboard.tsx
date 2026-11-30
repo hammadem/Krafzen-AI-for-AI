@@ -210,7 +210,7 @@ export default function ProjectsDashboard() {
             </div>
             <div className="text-center">
               <h3 className="text-white font-semibold text-lg">No projects yet</h3>
-              <p className="text-[#94a3b8] text-sm mt-1">Start your first AI CAD design in the workspace.</p>
+              <p className="text-[#94a3b8] text-sm mt-1">Create a project, then start a drawing or import existing files.</p>
             </div>
             <Link
               href="/workspace"
@@ -267,6 +267,9 @@ export default function ProjectsDashboard() {
                       </span>
                     </div>
                   </Link>
+                  <div className="flex flex-wrap gap-2 border-t border-white/10 pt-3 text-xs">
+                    {([["Design","cad"],["Files","imports"],["Review","reviews"],["Export","exports"]] as const).map(([label,route])=><Link key={route} href={"/workspace/"+route+"?project="+encodeURIComponent(project.id)} className="rounded border border-white/15 px-3 py-2 hover:border-emerald-300">{label}</Link>)}
+                  </div>
                   <div className="flex gap-4 text-xs">
                     <button type="button" onClick={()=>{setEditing(project);setMutationError('');}} className="text-[#54e3b5] underline">Edit details</button>
                     <button type="button" onClick={()=>{setDeleting(project);setMutationError('');}} className="text-red-300 underline">Delete project</button>
