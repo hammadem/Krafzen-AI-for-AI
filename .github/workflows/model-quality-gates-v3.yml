@@ -1,0 +1,36 @@
+name: GNI native IFC geometry quality gates
+on:
+  push:
+    branches: ['exp/model-quality-gates-v3-20261130']
+    paths: ['backend/scripts/gni_bim_corpus.py','backend/scripts/train_gni_geometry_v3.py','.github/workflows/model-quality-gates-v3.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: gni-geometry-v3-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  geometry:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install bounded CPU geometry dependencies
+        run: pip install ifcopenshell==0.9.0.post1 numpy==2.2.5 scikit-learn==1.6.1
+      - name: Fetch publisher-pinned archives
+        run: |
+          curl --fail --location --proto '=https' --connect-timeout 30 --max-time 1000 --retry 1 --max-filesize 600000000 -o /tmp/gni-train.zip 'https://zenodo.org/records/19722012/files/2025_BIMfundamentals.zip?download=1'
+          curl --fail --location --proto '=https' --connect-timeout 30 --max-time 800 --retry 1 --max-filesize 300000000 -o /tmp/gni-external.zip 'https://zenodo.org/records/19722012/files/2026_BIMprojects.zip?download=1'
+      - name: Train candidates and evaluate frozen model
+        run: python backend/scripts/train_gni_geometry_v3.py --train /tmp/gni-train.zip --external /tmp/gni-external.zip --out /tmp/gni-geometry
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gni-geometry-v3-evidence
+          path: /tmp/gni-geometry/
+          retention-days: 7
+      - name: Enforce declared quality gates
+        run: python -c 'import json; r=json.load(open("/tmp/gni-geometry/evaluation.json")); assert r["eligible_for_review"],r["gates"]'
