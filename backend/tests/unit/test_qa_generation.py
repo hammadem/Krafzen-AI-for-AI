@@ -56,3 +56,21 @@ def test_fixture_is_repeatable_valid_png_with_nonblank_pixels():
         image.verify()
     assert "NOT AI-GENERATED" in QA_NOTICE
     assert "compliance are NOT verified" in QA_NOTICE
+
+
+def test_layered_fixture_has_real_entities_and_dimensions(tmp_path):
+    import ezdxf
+    from app.services.qa_generation import QA_LAYERS, write_layered_fixture
+
+    path = tmp_path / "fixture.dxf"
+    write_layered_fixture(path)
+    doc = ezdxf.readfile(path)
+    assert doc.units == 6
+    m = doc.modelspace()
+    assert set(QA_LAYERS).issubset({entity.dxf.layer for entity in m})
+    assert len(m.query("ARC")) == 2
+    assert len(m.query("HATCH")) == 1
+    assert len(m.query("DIMENSION")) == 2
+    assert sorted(round(entity.get_measurement(), 2) for entity in m.query("DIMENSION")) == [4.75, 8.0]
+    assert any("NOT FOR CONSTRUCTION" in entity.dxf.text for entity in m.query("TEXT"))
+    assert not doc.audit().errors
