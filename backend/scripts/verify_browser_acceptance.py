@@ -159,13 +159,20 @@ def main():
                     for name in names:
                         expect(page.get_by_text(name,exact=True)).to_be_visible()
                     note("Actual authenticated frontend displays three persisted projects")
-                    page.goto(WEB+"/workspace/cad")
+                    page.goto(WEB+"/workspace/templates")
+                    expect(page.get_by_role("heading",name="Templates",exact=True)).to_be_visible(timeout=60000)
+                    page.get_by_label("Template name",exact=True).fill("Browser measured preset")
+                    for label,value in [("Room name","Browser measured room"),("Exterior width (m)","5"),("Exterior length (m)","4"),("Wall thickness (m)","0.2")]:
+                        page.get_by_label(label,exact=True).fill(value)
+                    page.get_by_role("button",name="Save template",exact=True).click()
+                    expect(page.get_by_role("heading",name="Browser measured preset",exact=True)).to_be_visible(timeout=60000)
+                    page.get_by_role("link",name="Use in CAD Room",exact=True).click()
                     expect(page.get_by_role("heading",name="Parametric CAD Room")).to_be_visible(timeout=60000)
+                    expect(page.get_by_label("Exterior width (m)",exact=True)).to_have_value("5")
+                    expect(page.get_by_label("Room name",exact=True)).to_have_value("Browser measured room")
                     pid,jid=projects[0]
                     page.get_by_label("CAD project",exact=True).select_option(pid)
                     page.get_by_label("CAD job",exact=True).select_option(jid)
-                    for label,value in [("Room name","Browser measured room"),("Exterior width (m)","5"),("Exterior length (m)","4"),("Wall thickness (m)","0.2")]:
-                        page.get_by_label(label,exact=True).fill(value)
                     page.get_by_role("button",name="Generate and save DXF").click()
                     expect(page.get_by_role("heading",name="Saved drawing")).to_be_visible(timeout=60000)
                     page.get_by_role("button",name="Get authenticated DXF download").click()
@@ -411,6 +418,23 @@ def main():
                         note("Browser queues export; isolated standalone worker completes real DXF artifact, signed download parses and browser requests artifact")
                     else:
                         note("Browser as-built/imported export: native scanner unavailable","BLOCKED")
+                    # Actual browser photo upload; scanner-enabled acceptance only.
+                    from PIL import Image
+                    photo=Image.new("RGB",(300,200),"navy")
+                    buffer=io.BytesIO();photo.save(buffer,format="PNG")
+                    page.goto(WEB+"/workspace/settings",wait_until="domcontentloaded")
+                    page.get_by_label("Upload avatar photo",exact=True).set_input_files({"name":"profile.png","mimeType":"image/png","buffer":buffer.getvalue()})
+                    expect(page.get_by_text("Avatar saved.",exact=True)).to_be_visible(timeout=120000)
+                    avatar=requests.get(API+"/api/v1/users/avatar",headers=headers,timeout=30)
+                    assert avatar.status_code==200
+                    with Image.open(io.BytesIO(avatar.content)) as image:
+                        assert image.size==(256,256) and image.mode=="RGB"
+                    page.reload(wait_until="domcontentloaded")
+                    expect(page.get_by_role("button",name="Remove avatar",exact=True)).to_be_enabled(timeout=60000)
+                    page.get_by_role("button",name="Remove avatar",exact=True).click()
+                    expect(page.get_by_text("Avatar removed.",exact=True)).to_be_visible()
+                    assert requests.get(API+"/api/v1/users/avatar",headers=headers,timeout=20).status_code==204
+                    note("Actual scanned browser avatar upload, private normalized image persists and removal verified")
                     page.goto(WEB+"/workspace/members",wait_until="domcontentloaded")
                     page.get_by_label("New workspace name",exact=True).fill("Browser collaboration QA")
                     page.get_by_role("button",name="Create workspace",exact=True).click()
