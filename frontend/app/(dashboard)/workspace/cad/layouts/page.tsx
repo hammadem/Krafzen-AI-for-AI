@@ -4,10 +4,9 @@ import {useEffect,useState} from "react";
 import Link from "next/link";
 import {useAuth} from "@/context/AuthContext";
 import {assetRequest} from "@/lib/api/personalAssets";
-import {getAllProjects,getAllJobs,getFileSignedUrl} from "@/lib/api/api";
+import {getAllProjects,getFileSignedUrl} from "@/lib/api/api";
 
-type Project={id:string;input_text?:string|null};
-type Job={id:string};
+type Project={id:string;title?:string|null;input_text?:string|null};
 type Room={room_name:string;x_m:number;y_m:number;exterior_width_m:number;exterior_length_m:number;interior_clear_area_m2:number};
 type Geometry={spec:unknown;spec_sha256:string;room_count:number;rooms:Room[];adjacencies:{room_a:string;room_b:string;paired_door_count:number;combined_wall_thickness_m:number}[];interior_clear_area_m2:number;requires_professional_review:boolean;limitations:string};
 const example={name:"Two-room measured concept",rooms:[
@@ -32,9 +31,7 @@ export default function NativeLayoutPage(){
 function LayoutWorkspace(){
     const {user}=useAuth();
     const [projects,setProjects]=useState<Project[]>([]);
-    const [jobs,setJobs]=useState<Job[]>([]);
     const [project,setProject]=useState("");
-    const [job,setJob]=useState("");
     const [text,setText]=useState("");
     const [preview,setPreview]=useState<Geometry|null>(null);
     const [file,setFile]=useState("");
@@ -55,20 +52,11 @@ function LayoutWorkspace(){
                 if(rows.length<100)break;
                 if(page===100)throw Error("Project listing limit reached");
             }
-            if(active){setProjects(all);setProject(all[0]?.id||"");}
+            if(active){setProjects(all);const requested=new URLSearchParams(window.location.search).get("project");setProject(all.some(p=>p.id===requested)?requested!:all.length===1?all[0].id:"");}
         })().catch(e=>{if(active)setError(e instanceof Error?e.message:"Projects unavailable");});
         return()=>{active=false;};
         // eslint-disable-next-line react-hooks/exhaustive-deps
     },[user?.access_token,user?.userId]);
-    useEffect(()=>{
-        let active=true;setJobs([]);setJob("");reset();
-        if(project&&user?.access_token)void getAllJobs(user,project).then(result=>{
-            if(!result.ok)throw Error(result.error?.message||"Jobs unavailable");
-            const rows=list<Job>(result.data);if(active){setJobs(rows);setJob(rows[0]?.id||"");}
-        }).catch(e=>{if(active)setError(e instanceof Error?e.message:"Jobs unavailable");});
-        return()=>{active=false;};
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    },[project,user?.access_token]);
     async function run(action:"preview"|"save"|"download"){
         if(!user?.access_token||!project||busy)return;
         setBusy(true);setError("");
@@ -81,8 +69,8 @@ function LayoutWorkspace(){
                 if(!data.requires_confirmation||!data.geometry?.requires_professional_review||!data.geometry.spec_sha256)throw Error("Missing validated specification");
                 setPreview(data.geometry);
             }else if(action==="save"){
-                if(!preview||!job)throw Error("Preview the current layout and select a job first");
-                const result=await assetRequest(user.access_token,"cad/layouts","POST",{project_id:project,job_id:job,spec:preview.spec,expected_spec_sha256:preview.spec_sha256});
+                if(!preview)throw Error("Preview the current layout first");
+                const result=await assetRequest(user.access_token,"cad/layouts","POST",{project_id:project,spec:preview.spec,expected_spec_sha256:preview.spec_sha256});
                 const data=await result.json() as {file?:{id:string};geometry?:Geometry};
                 if(!data.file?.id||data.geometry?.spec_sha256!==preview.spec_sha256)throw Error("Server did not confirm the saved layout");
                 setFile(data.file.id);setDownload("");
@@ -104,17 +92,15 @@ function LayoutWorkspace(){
     const maxX=preview?Math.max(...preview.rooms.map(r=>r.x_m+r.exterior_width_m)):1;
     const maxY=preview?Math.max(...preview.rooms.map(r=>r.y_m+r.exterior_length_m)):1;
     return <main className="flex-1 overflow-y-auto p-6 text-white"><div className="max-w-5xl space-y-4">
-        <Link href="/workspace/cad" className="text-emerald-300 underline">Back to CAD Room</Link>
+        <Link href={"/workspace/cad"+(project?"?project="+encodeURIComponent(project):"")} className="text-emerald-300 underline">Back to CAD Room</Link>
         <h1 className="text-2xl font-semibold">Native multi-room CAD</h1>
         <p className="text-sm text-slate-300">Create a real editable DXF from explicitly positioned rectangular rooms. No paid AI or raster tracing.</p>
         <p className="rounded border border-amber-400/40 p-3 text-sm text-amber-200">Concept only. Adjacent rooms retain their combined wall thickness, shared doors must match, and professional review is required. Positions and measurements are never inferred.</p>
         {error&&<p role="alert" className="text-red-300">{error}</p>}
         {!user?.access_token?<p>Sign in to generate CAD.</p>:<section className="space-y-3">
             <div className="grid gap-3 sm:grid-cols-2">
-                <label>Project<select aria-label="Layout project" value={project} disabled={busy} onChange={e=>{setProject(e.target.value);reset();}} className="block w-full rounded bg-slate-900 p-2">{projects.length===0&&<option value="">No projects</option>}{projects.map(p=><option value={p.id} key={p.id}>{p.input_text||p.id}</option>)}</select></label>
-                <label>Job<select aria-label="Layout job" value={job} disabled={busy} onChange={e=>{setJob(e.target.value);setFile("");setDownload("");}} className="block w-full rounded bg-slate-900 p-2">{jobs.length===0&&<option value="">No jobs</option>}{jobs.map(j=><option value={j.id} key={j.id}>{j.id.slice(0,8)}</option>)}</select></label>
+                <label>Project<select aria-label="Layout project" value={project} disabled={busy} onChange={e=>{setProject(e.target.value);reset();}} className="block w-full rounded bg-slate-900 p-2"><option value="">{projects.length?"Choose a project":"No projects"}</option>{projects.map(p=><option value={p.id} key={p.id}>{p.title||p.input_text||"Untitled project"}</option>)}</select></label>
             </div>
-            {!job&&<p className="text-sm">Create a project job under <Link href="/workspace/imports" className="underline">Imports</Link> before saving.</p>}
             <button type="button" disabled={busy} onClick={()=>{setText(JSON.stringify(example,null,2));reset();}} className="rounded border border-white/20 p-2">Load explicit two-room example</button>
             <label htmlFor="layout-spec" className="block text-sm">Layout specification (JSON; metres)</label>
             <textarea id="layout-spec" rows={18} maxLength={50000} value={text} disabled={busy} onChange={e=>{setText(e.target.value);reset();}} className="w-full rounded border border-white/20 bg-slate-950 p-3 font-mono text-sm"/>
@@ -129,7 +115,7 @@ function LayoutWorkspace(){
             <p className="text-xs text-slate-300">Envelope schematic only; the saved DXF contains the actual wall and opening entities and dimensions.</p>
             {preview.adjacencies.map((a,i)=><p key={i} className="text-sm">{a.room_a} / {a.room_b}: {a.paired_door_count} matching shared doors; combined wall thickness {a.combined_wall_thickness_m} m.</p>)}
             <p className="text-sm text-amber-200">{preview.limitations}</p>
-            <button type="button" disabled={!job||busy||!!file} onClick={()=>void run("save")} className="rounded bg-emerald-300 px-4 py-2 font-semibold text-black disabled:opacity-40">Confirm and save native layout DXF</button>
+            <button type="button" disabled={busy||!!file} onClick={()=>void run("save")} className="rounded bg-emerald-300 px-4 py-2 font-semibold text-black disabled:opacity-40">Confirm and save native layout DXF</button>
         </section>}
         {file&&<section className="space-y-2"><h2 role="status" className="text-emerald-300 font-semibold">Saved native layout</h2><button disabled={busy} type="button" onClick={()=>void run("download")} className="underline">Get authenticated layout download</button>{download&&<p><a href={download} download className="text-emerald-300 underline">Download saved layout DXF</a></p>}</section>}
     </div></main>;
