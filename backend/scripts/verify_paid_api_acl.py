@@ -19,6 +19,12 @@ def main():
             cur.execute(migration.with_name("027_project_assignments.sql").read_text())
             cur.execute(migration.with_name("028_notification_preferences.sql").read_text())
             cur.execute(migration.with_name("029_personal_design_assets.sql").read_text())
+            for table in ("room_templates","profile_avatars"):
+                for browser_role in ("anon","authenticated"):
+                    cur.execute("SELECT has_table_privilege(%s,%s,'SELECT')",(browser_role,"public."+table))
+                    assert not cur.fetchone()[0], (table,browser_role,"SELECT")
+                cur.execute("SELECT relrowsecurity FROM pg_class WHERE oid=%s::regclass",("public."+table,))
+                assert cur.fetchone()[0], (table,"RLS")
             for table in TABLES:
                 for privilege in ("INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"):
                     for browser_role in ("anon", "authenticated"):
