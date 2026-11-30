@@ -13,6 +13,7 @@ from app.middlewares.auth import require_auth
 from app.services.project_source_service import resolve_project_source
 from app.services.activity_service import record_audit_event
 from app.services.parametric_layout_service import LayoutSpec, build_layout_dxf
+from app.services.layout_packing_service import PackingSpec, propose_packed_layout
 from app.utils.storage_service import storage_service
 
 router = APIRouter(prefix="/cad/layouts", tags=["Native CAD Layouts"])
@@ -87,6 +88,20 @@ async def interpret_layout(payload: LayoutBrief,user:dict=Depends(require_auth))
         raise HTTPException(status_code=422,detail="Incomplete, unsupported or conflicting measured layout brief") from exc
     return {"geometry":geometry,"requires_confirmation":True,"mode":"local_explicit",
             "engineering_accuracy_verified":False}
+
+
+class ArrangeLayout(BaseModel):
+    project_id: UUID
+    spec: PackingSpec
+
+
+@router.post("/arrange")
+async def arrange_layout(payload: ArrangeLayout,user:dict=Depends(require_auth)):
+    await _project(payload.project_id,user)
+    try:
+        return await run_in_threadpool(propose_packed_layout,payload.spec.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=422,detail=str(exc)[:300]) from exc
 
 
 @router.post("/preview")
