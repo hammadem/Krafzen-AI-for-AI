@@ -160,7 +160,7 @@ def main():
                         expect(page.get_by_text(name,exact=True)).to_be_visible()
                     note("Actual authenticated frontend displays three persisted projects")
                     page.goto(WEB+"/workspace/templates")
-                    expect(page.get_by_role("heading",name="Templates",exact=True)).to_be_visible(timeout=60000)
+                    expect(page.get_by_role("heading",name="Create room template",exact=True)).to_be_visible(timeout=60000)
                     page.get_by_label("Template name",exact=True).fill("Browser measured preset")
                     for label,value in [("Room name","Browser measured room"),("Exterior width (m)","5"),("Exterior length (m)","4"),("Wall thickness (m)","0.2")]:
                         page.get_by_label(label,exact=True).fill(value)
