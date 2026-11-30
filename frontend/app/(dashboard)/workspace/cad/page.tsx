@@ -58,7 +58,7 @@ export default function RoomCadPage() {
         if(!user?.access_token || !projectId || !roomCommand.trim() || interpreting || busy) return;
         setInterpreting(true);setError(null);setInterpretNotice("");
         try {
-            const result=await interpretParametricRoom(user,{project_id:projectId,command:roomCommand.trim(),mode:"local"});
+            const result=await interpretParametricRoom(user,{project_id:projectId,command:roomCommand.trim(),mode:"auto"});
             if(!result.ok) throw new Error(result.error?.message || "Room interpretation failed");
             const data=result.data as unknown as {requires_confirmation?:boolean;mode?:string;spec?:{room_name:string;exterior_width_m:number;exterior_length_m:number;wall_thickness_m:number;openings:Array<{kind:"door"|"window";side:Side;offset_m:number;clear_width_m:number}>}};
             if(!data.requires_confirmation || !data.spec || !Array.isArray(data.spec.openings)) throw new Error("No reviewable specification returned");
@@ -234,7 +234,7 @@ export default function RoomCadPage() {
                         <div className="space-y-2 rounded-lg border border-white/15 p-3">
                             <label htmlFor="room-command" className="text-sm font-semibold">Describe room measurements (optional)</label>
                             <textarea id="room-command" rows={3} maxLength={2000} value={roomCommand} onChange={e=>setRoomCommand(e.target.value)} className="w-full rounded border border-white/20 bg-slate-900 p-2 text-sm" placeholder="room Office width 5 m length 4 m wall 200 mm; door south at 1 m width 900 mm"/>
-                            <p className="text-xs text-slate-400">Optional: enter a measured room description to fill the form, or enter measurements directly below. No external AI charges.</p>
+                            <p className="text-xs text-slate-400">Optional: enter a measured room description to fill the form, or enter measurements directly below. Recognized measured instructions run locally without AI charges. If your deployment enables external AI assistance, an unsupported-language attempt can consume one package request; review every result.</p>
                             <button type="button" disabled={!projectId||!roomCommand.trim()||interpreting||busy} onClick={()=>void interpret()} className="block rounded border border-emerald-300 px-3 py-2 text-sm disabled:opacity-40">{interpreting?"Interpreting…":"Preview room specification"}</button>
                             {interpretNotice&&<p role="status" className="text-sm text-amber-200">{interpretNotice}</p>}
                         </div>
