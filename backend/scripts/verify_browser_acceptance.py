@@ -514,7 +514,7 @@ def main():
                     page.get_by_placeholder("Search projects...").fill("Browser")
                     for name in names:
                         expect(page.get_by_text(name,exact=True)).to_be_visible(timeout=60000)
-                    response=requests.get(API+"/api/v1/files/",headers=headers,params={"job_id":projects[0][1]},timeout=20)
+                    response=requests.get(API+"/api/v1/files/project/"+projects[0][0],headers=headers,timeout=20)
                     assert response.status_code==200 and any(x.get("name")=="Browser measured room.dxf" for x in response.json())
                     note("Close browser, new login, all three projects and generated file persist")
                 browser.close()
