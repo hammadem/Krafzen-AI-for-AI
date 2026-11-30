@@ -5,17 +5,17 @@ import {assetRequest,readAvatar} from "@/lib/api/personalAssets";
 import {Avatar,AvatarImage,AvatarFallback} from "@/components/ui/avatar";
 
 export default function PrivateAvatar(){
- const {user,setUser}=useAuth();
+ const {user,setPrivateAvatar}=useAuth();
  const [initials,setInitials]=useState(""),[color,setColor]=useState("teal"),[busy,setBusy]=useState(false),[status,setStatus]=useState(""),[error,setError]=useState("");
  const current=useRef(user?.userId);current.current=user?.userId;
  useEffect(()=>{setInitials((user?.firstname?.[0]||"")+(user?.lastname?.[0]||""));setStatus("");setError("");},[user?.userId]);
  async function save(path:string,method:string,body?:unknown){
   if(!user?.access_token||busy)return;
-  const id=user.userId;setBusy(true);setStatus("");setError("");
+  const id=user.userId;if(!id)return;setBusy(true);setStatus("");setError("");
   try{
    await assetRequest(user.access_token,path,method,body);
    const avatar=await readAvatar(user.access_token);
-   if(current.current===id){setUser({...user,avatar_url:avatar});setStatus(avatar?"Avatar saved.":"Avatar removed.");}
+   if(current.current===id){setPrivateAvatar(id,avatar);setStatus(avatar?"Avatar saved.":"Avatar removed.");}
   }catch(e){if(current.current===id)setError(e instanceof Error?e.message:"Avatar update failed.");}
   finally{if(current.current===id)setBusy(false);}
  }
