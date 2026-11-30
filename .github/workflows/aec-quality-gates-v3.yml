@@ -3,6 +3,11 @@ on:
   push:
     branches: ['exp/model-quality-gates-v3-20261130']
     paths: ['backend/scripts/finetune_aec_llm_v3.py','.github/workflows/aec-quality-gates-v3.yml']
+  pull_request:
+    branches: ['exp/model-quality-gates-v3-20261130']
+    paths:
+      - 'backend/scripts/**'
+      - '.github/workflows/aec-quality-gates-v3.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -35,6 +40,6 @@ jobs:
         with:
           name: aec-llm-v3-evidence
           path: /tmp/aec-v3/
-          retention-days: 7
+          retention-days: 30
       - name: Enforce declared quality gates
         run: python -c 'import json; r=json.load(open("/tmp/aec-v3/evaluation.json")); assert r["eligible_for_review"],r["gates"]'

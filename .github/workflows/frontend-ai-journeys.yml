@@ -2,7 +2,7 @@ name: Production frontend AI and account journeys
 
 on:
   pull_request:
-    branches: ["fix/**"]
+    branches: ["fix/**", "exp/model-quality-gates-v3-20261130"]
     paths: ["backend/**", "frontend/**", "supabase/**", ".github/workflows/frontend-ai-journeys.yml"]
   push:
     branches: ["fix/integration-p0-20261117"]

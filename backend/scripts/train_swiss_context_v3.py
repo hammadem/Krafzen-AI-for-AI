@@ -12,6 +12,7 @@ import numpy as np
 from shapely import wkt,STRtree
 from sklearn.ensemble import ExtraTreesClassifier,RandomForestClassifier,HistGradientBoostingClassifier
 from sklearn.metrics import classification_report,f1_score
+from model_quality_metrics import selective_class_metrics,selective_class_gate
 from train_swiss_geometry import digest,SOURCE,ATTRIBUTION,CLASSES
 PREFIX=400000
 
@@ -117,7 +118,8 @@ def evaluate(model,rows,n,t):
     return {"total":len(y),"correct":int((pred==y).sum()),"accuracy":float((pred==y).mean()),
       "macro_f1":float(f1_score(y,pred,labels=sorted(CLASSES),average="macro",zero_division=0)),
       "classes":classification_report(y,pred,labels=sorted(CLASSES),output_dict=True,zero_division=0),
-      "accepted":int(a.sum()),"accepted_accuracy":float((pred[a]==y[a]).mean()) if a.any() else 0.,"coverage":float(a.mean()),"threshold":t}
+      "accepted":int(a.sum()),"accepted_accuracy":float((pred[a]==y[a]).mean()) if a.any() else 0.,"coverage":float(a.mean()),"threshold":t,
+      "selective_classes":selective_class_metrics(y,pred,a,sorted(CLASSES))}
 def main():
     p=argparse.ArgumentParser();p.add_argument("--archive",type=Path,required=True);p.add_argument("--out",type=Path,required=True);a=p.parse_args()
     archive_hash=digest(a.archive);rows,meta=collect(a.archive)
@@ -137,18 +139,22 @@ def main():
         m.fit(*xy(fit,n));scores[name]=evaluate(m,dev,n,.9);print("DEV",name,scores[name]["macro_f1"],flush=True)
     winner=max(scores,key=lambda k:scores[k]["macro_f1"]);model,n=models[winner]
     choices=[evaluate(model,dev,n,t) for t in (.7,.8,.9,.95,.98,.99)]
-    eligible=[x for x in choices if x["accepted_accuracy"]>=.98 and x["coverage"]>=.5]
+    eligible=[x for x in choices if x["accepted_accuracy"]>=.98 and x["coverage"]>=.5 and selective_class_gate(x["selective_classes"])]
     threshold=min(x["threshold"] for x in eligible) if eligible else .99
-    model.fit(*xy(fit+dev,n));base,bn=models["coarse_baseline"]
-    if winner!="coarse_baseline":base.fit(*xy(fit+dev,bn))
+    # Keep the exact fitted model whose confidence threshold was calibrated.
+    # Do not refit either model using development observations.
+    base,bn=models["coarse_baseline"]
     result=evaluate(model,test,n,threshold);baseline=evaluate(base,test,bn,.9)
     gates={"macro_f1":result["macro_f1"]>=.9,"class_recall":all(result["classes"][k]["recall"]>=.85 for k in CLASSES),
        "accepted_accuracy":result["accepted_accuracy"]>=.98,"coverage":result["coverage"]>=.5,
        "class_support":all(result["classes"][k]["support"]>=50 for k in CLASSES),
-       "fresh_site_support":len({r["site"] for r in test})>=20,"independent_publisher":False}
+       "fresh_site_support":len({r["site"] for r in test})>=20,"independent_publisher":False,
+       "development_threshold":bool(eligible),
+       "selective_per_class":selective_class_gate(result["selective_classes"]),
+       "serializable_model":hasattr(model,"estimators_") and all(hasattr(t,"tree_") for t in model.estimators_)}
     report={"scope":"Eight-class polygon context; previously unexamined Swiss Dwellings sites from beyond original CSV prefix. Same publisher; independent-source validation still required.",
       "source":SOURCE,"attribution":ATTRIBUTION,"archive_sha256":archive_hash,"fit_rows":len(fit),"dev_rows":len(dev),"test_rows":len(test),
-      "test_sites":len({r["site"] for r in test}),"collection":meta,"winner":winner,"development":scores,"baseline_test":baseline,
+      "test_sites":len({r["site"] for r in test}),"development_threshold_candidates":choices,"collection":meta,"winner":winner,"development":scores,"baseline_test":baseline,
       "fresh_site_test":result,"gates":gates,"eligible_for_review":all(gates.values()),"production_approved":False}
     a.out.mkdir(parents=True,exist_ok=True);(a.out/"evaluation.json").write_text(json.dumps(report,indent=2))
     if hasattr(model,"estimators_"):

@@ -8,6 +8,7 @@ import numpy as np
 import ifcopenshell.geom
 from sklearn.ensemble import RandomForestClassifier,ExtraTreesClassifier,HistGradientBoostingClassifier
 from sklearn.metrics import classification_report,confusion_matrix,f1_score,accuracy_score
+from model_quality_metrics import selective_class_metrics,selective_class_gate
 from gni_bim_corpus import load_models,CLASSES,ATTRIBUTION,SOURCE
 
 def shape_features(v):
@@ -51,7 +52,8 @@ def report(model,rows,threshold):
     result={"total":len(y),"correct":correct,"accuracy":correct/len(y),"macro_f1":float(f1_score(y,pred,labels=sorted(CLASSES),average="macro",zero_division=0)),
        "classes":classification_report(y,pred,labels=sorted(CLASSES),output_dict=True,zero_division=0),"accepted":n,
        "accepted_correct":int(((pred==y)&accepted).sum()),"accepted_accuracy":float((pred[accepted]==y[accepted]).mean()) if n else 0,
-       "coverage":n/len(y),"threshold":threshold}
+       "coverage":n/len(y),"threshold":threshold,
+       "selective_classes":selective_class_metrics(y,pred,accepted,sorted(CLASSES))}
     return result
 def main():
     p=argparse.ArgumentParser();p.add_argument("--train",required=True);p.add_argument("--external",required=True);p.add_argument("--out",type=Path,required=True);args=p.parse_args()
@@ -70,10 +72,10 @@ def main():
     name=max(scores,key=lambda k:scores[k]["macro_f1"]);model=candidates[name]
     # Choose threshold on development only. Require nontrivial coverage.
     choices=[report(model,dev,t) for t in (.70,.80,.90,.95,.98,.99)]
-    eligible=[r for r in choices if r["accepted_accuracy"]>=.98 and r["coverage"]>=.5]
+    eligible=[r for r in choices if r["accepted_accuracy"]>=.98 and r["coverage"]>=.5 and selective_class_gate(r["selective_classes"])]
     threshold=min(eligible,key=lambda r:r["threshold"])["threshold"] if eligible else .98
-    # Freeze candidate and threshold before reading external coursework.
-    model.fit(*fit_xy(rows))
+    # Freeze the exact fitted candidate used to calibrate the threshold.
+    # Refitting on development rows would invalidate that calibration.
     external,invalid=collect(args.external,"external",16)
     training_hashes={r[0] for r in rows};training_shapes={r[2] for r in rows}
     overlap=sum(r[0] in training_hashes or r[2] in training_shapes for r in external)
@@ -85,9 +87,12 @@ def main():
     gates={"macro_f1":result["macro_f1"]>=.90,"class_recall":all(result["classes"][k]["recall"]>=.85 for k in CLASSES),
            "accepted_accuracy":result["accepted_accuracy"]>=.98,"coverage":result["coverage"]>=.5,
            "class_support":support_ok,"source_support":len({r[0] for r in external})>=5,
-           "no_retained_overlap":not ({r[0] for r in external}&training_hashes or {r[2] for r in external}&training_shapes)}
+           "no_retained_overlap":not ({r[0] for r in external}&training_hashes or {r[2] for r in external}&training_shapes),
+           "development_threshold":bool(eligible),
+           "selective_per_class":selective_class_gate(result["selective_classes"]),
+           "serializable_model":hasattr(model,"estimators_") and all(hasattr(t,"tree_") for t in model.estimators_)}
     out={"scope":"Four IFC element classes, declared IFC labels; student models. 2026 coursework separate from 2025 assignments; paired models may correlate. Not Swiss eight-class polygon replacement or engineering approval.",
-      "source":SOURCE,"attribution":ATTRIBUTION,"train_rows":len(rows),"development_rows":len(dev),"model":name,"development":scores,
+      "source":SOURCE,"attribution":ATTRIBUTION,"train_rows":len(fit),"development_rows":len(dev),"development_threshold_candidates":choices,"model":name,"development":scores,
       "external":result,"external_models":len({r[0] for r in external}),"excluded_duplicate_rows":overlap,"invalid_train":skips,"invalid_external":invalid,"gates":gates,
       "eligible_for_review":all(gates.values()),"production_approved":False}
     args.out.mkdir(parents=True,exist_ok=True);(args.out/"evaluation.json").write_text(json.dumps(out,indent=2))

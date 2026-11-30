@@ -9,6 +9,7 @@ on:
       - '.github/workflows/test-frontend-pr.yml'
   pull_request:
     branches:
+      - 'exp/model-quality-gates-v3-20261130'
       - main
       - 'fix/**'
     paths:
