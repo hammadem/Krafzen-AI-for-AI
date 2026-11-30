@@ -49,6 +49,7 @@ function LayoutWorkspace(){
     const [parent,setParent]=useState<LayoutSource|null>(null),[sourceHash,setSourceHash]=useState("");
     const [brief,setBrief]=useState(""),[height,setHeight]=useState(""),[ifcFile,setIfcFile]=useState("");
     const [activeRoom,setActiveRoom]=useState(0);
+    const [envelopeWidth,setEnvelopeWidth]=useState(""),[envelopeLength,setEnvelopeLength]=useState(""),[gap,setGap]=useState(""),[rotate,setRotate]=useState(false),[placementNotice,setPlacementNotice]=useState("");
     const drag=useRef<{index:number;startX:number;startY:number;x:number;y:number;scaleX:number;scaleY:number}|null>(null);
     const reset=()=>{setPreview(null);setFile("");setDownload("");setIfcFile("");setSourceHash("");};
     const changeRoom=(i:number,patch:Partial<RoomInput>)=>{setRooms(old=>old.map((r,j)=>j===i?{...r,...patch}:r));reset();};
@@ -84,7 +85,7 @@ function LayoutWorkspace(){
         return()=>{active=false;};
         // eslint-disable-next-line react-hooks/exhaustive-deps
     },[user?.access_token,user?.userId]);
-    async function run(action:"preview"|"save"|"download"|"load"|"interpret"|"ifc"){
+    async function run(action:"preview"|"save"|"download"|"load"|"interpret"|"ifc"|"arrange"){
         if(!user?.access_token||!project||busy)return;
         setBusy(true);setError("");
         try{
@@ -100,6 +101,16 @@ function LayoutWorkspace(){
                 const data=await result.json() as {geometry:Geometry;requires_confirmation:boolean};
                 if(!data.requires_confirmation||!data.geometry?.spec_sha256)throw Error("Invalid layout interpretation");
                 loadSpec(data.geometry.spec as LayoutInput);setParent(null);
+            }else if(action==="arrange"){
+                if(!name.trim())throw Error("Enter a drawing name.");
+                if(rooms.some(r=>r.openings.length))throw Error("Automatic placement does not move openings; remove them or use manual placement.");
+                const spec={name:name.trim(),envelope_width_m:numeric(envelopeWidth,"envelope width"),envelope_length_m:numeric(envelopeLength,"envelope length"),gap_m:numeric(gap,"minimum room gap"),allow_rotation:rotate,
+                    rooms:rooms.map((r,i)=>{if(!r.room_name.trim())throw Error("Name room "+(i+1));return {room_name:r.room_name.trim(),exterior_width_m:numeric(r.exterior_width_m,"room width"),exterior_length_m:numeric(r.exterior_length_m,"room length"),wall_thickness_m:numeric(r.wall_thickness_m,"wall thickness")};})};
+                const response=await assetRequest(user.access_token,"cad/layouts/arrange","POST",{project_id:project,spec});
+                const data=await response.json() as {geometry:Geometry;requires_confirmation:boolean;placement:{limitations:string;rotated_rooms:string[]}};
+                if(!data.requires_confirmation||!data.geometry?.spec_sha256)throw Error("Arrangement unavailable");
+                loadSpec(data.geometry.spec as LayoutInput);
+                setPlacementNotice(data.placement.limitations+(data.placement.rotated_rooms.length?" Rotated rooms: "+data.placement.rotated_rooms.join(", "):""));
             }else if(action==="ifc"){
                 const src=file||parent?.file_id,hash=sourceHash||parent?.source_sha256;
                 if(!src||!hash)throw Error("Save the layout first.");
@@ -164,6 +175,13 @@ function LayoutWorkspace(){
                 <p className="text-xs text-slate-400 mt-2">Give each room its location, width, length and wall thickness with explicit units. All clauses are validated.</p>
                 <textarea aria-label="Measured layout brief" rows={4} maxLength={8000} value={brief} disabled={busy} onChange={e=>setBrief(e.target.value)} placeholder="layout Office; room Reception at x 0 m y 0 m width 5 m length 4 m wall 200 mm; room Meeting at x 5 m y 0 m width 4 m length 4 m wall 200 mm" className="block w-full rounded bg-slate-900 p-2 mt-2"/>
                 <button type="button" disabled={busy||!project||!brief.trim()} onClick={()=>void run("interpret")} className="mt-2 underline disabled:opacity-40">Fill layout from measured brief</button>
+            </details>
+            <details className="rounded border border-white/20 p-3"><summary className="text-sm font-semibold">Arrange measured rooms automatically</summary>
+                <p className="mt-2 text-xs text-slate-300">Enter the room names, dimensions and wall thicknesses below (positions can be blank). Set a building envelope and an explicit minimum gap. This suggests feasible positions, not a circulation or code-compliant design.</p>
+                <div className="grid grid-cols-2 gap-2 mt-2">{([["Envelope width (m)",envelopeWidth,setEnvelopeWidth],["Envelope length (m)",envelopeLength,setEnvelopeLength],["Minimum room gap (m)",gap,setGap]] as const).map(([label,value,setValue])=><label key={label} className="text-xs">{label}<input type="number" min={0} step="any" value={value} disabled={busy} onChange={e=>setValue(e.target.value)} className="block w-full rounded bg-slate-900 p-2"/></label>)}</div>
+                <label className="flex gap-2 text-sm mt-2"><input type="checkbox" checked={rotate} disabled={busy} onChange={e=>setRotate(e.target.checked)}/>Allow 90° room rotation</label>
+                <button type="button" disabled={busy||!project} onClick={()=>void run("arrange")} className="mt-2 rounded border border-white/20 p-2 disabled:opacity-40">Suggest room arrangement</button>
+                {placementNotice&&<p className="text-xs text-amber-200 mt-2" role="status">{placementNotice}</p>}
             </details>
             <section className="space-y-2 rounded border border-white/20 p-3">
                 <h2 className="text-sm font-semibold">Interactive room placement</h2>
