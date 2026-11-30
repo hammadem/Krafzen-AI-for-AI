@@ -6,10 +6,9 @@ import Link from "next/link";
 import { DraftingCompass, FileDown } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import {assetRequest,RoomTemplate} from "@/lib/api/personalAssets";
-import { interpretParametricRoom, createParametricRoom, getAllJobs, getAllProjects, getFileSignedUrl } from "@/lib/api/api";
+import { interpretParametricRoom, createParametricRoom, getAllProjects, getFileSignedUrl } from "@/lib/api/api";
 
-type Project = { id: string; input_text?: string | null };
-type Job = { id: string };
+type Project = { id: string; title?: string | null; input_text?: string | null };
 type Side = "north" | "south" | "east" | "west";
 type Feature = { enabled: boolean; side: Side; offset: string; width: string };
 type Geometry = {
@@ -36,8 +35,6 @@ export default function RoomCadPage() {
     const { user } = useAuth();
     const [projects, setProjects] = useState<Project[]>([]);
     const [projectId, setProjectId] = useState("");
-    const [jobs, setJobs] = useState<Job[]>([]);
-    const [jobId, setJobId] = useState("");
     const [name, setName] = useState("");
     const [width, setWidth] = useState("");
     const [length, setLength] = useState("");
@@ -50,18 +47,18 @@ export default function RoomCadPage() {
     });
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [catalogRevision,setCatalogRevision]=useState(0);
     const [saved, setSaved] = useState<{ fileId: string; geometry: Geometry } | null>(null);
     const [download, setDownload] = useState<string | null>(null);
     const [templateName,setTemplateName]=useState("");
     const [roomCommand,setRoomCommand]=useState("");
-    const [interpretMode,setInterpretMode]=useState<"local"|"gemini">("local");
     const [interpreting,setInterpreting]=useState(false);
     const [interpretNotice,setInterpretNotice]=useState("");
     const interpret = async () => {
         if(!user?.access_token || !projectId || !roomCommand.trim() || interpreting || busy) return;
         setInterpreting(true);setError(null);setInterpretNotice("");
         try {
-            const result=await interpretParametricRoom(user,{project_id:projectId,command:roomCommand.trim(),mode:interpretMode});
+            const result=await interpretParametricRoom(user,{project_id:projectId,command:roomCommand.trim(),mode:"local"});
             if(!result.ok) throw new Error(result.error?.message || "Room interpretation failed");
             const data=result.data as unknown as {requires_confirmation?:boolean;mode?:string;spec?:{room_name:string;exterior_width_m:number;exterior_length_m:number;wall_thickness_m:number;openings:Array<{kind:"door"|"window";side:Side;offset_m:number;clear_width_m:number}>}};
             if(!data.requires_confirmation || !data.spec || !Array.isArray(data.spec.openings)) throw new Error("No reviewable specification returned");
@@ -93,7 +90,8 @@ export default function RoomCadPage() {
             }
             if (alive) {
                 setProjects(all);
-                setProjectId(current => all.some(project => project.id === current) ? current : (all[0]?.id || ""));
+                const requested=new URLSearchParams(window.location.search).get("project");
+                setProjectId(current => all.some(p=>p.id===requested)?requested!:all.some(p=>p.id===current)?current:all.length===1?all[0].id:"");
             }
         }
         void load().catch((reason: unknown) => {
@@ -103,25 +101,7 @@ export default function RoomCadPage() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [user?.access_token, user?.userId]);
 
-    useEffect(() => {
-        setJobs([]); setJobId(""); setSaved(null); setDownload(null);
-        if (!projectId || !user?.access_token) return;
-        let alive = true;
-        async function load() {
-            const result = await getAllJobs(user, projectId);
-            if (!result.ok) throw new Error(result.error?.message || "Project jobs unavailable");
-            const found = list<Job>(result.data);
-            if (alive) {
-                setJobs(found);
-                setJobId(found[0]?.id || "");
-            }
-        }
-        void load().catch((reason: unknown) => {
-            if (alive) setError(reason instanceof Error ? reason.message : "Cannot load jobs");
-        });
-        return () => { alive = false; };
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [user?.access_token, projectId]);
+    useEffect(()=>{setSaved(null);setDownload(null);setInterpretNotice("");},[projectId]);
 
     const number = (text: string): number | null => {
         if (text.trim() === "") return null;
@@ -129,7 +109,7 @@ export default function RoomCadPage() {
         return Number.isFinite(value) && value > 0 ? value : null;
     };
     const submit = async () => {
-        if (!user?.access_token || !projectId || !jobId || busy) return;
+        if (!user?.access_token || !projectId || busy) return;
         setError(null); setSaved(null); setDownload(null);
         const w = number(width), l = number(length), t = number(thickness);
         if (!name.trim() || !w || !l || !t) {
@@ -151,7 +131,7 @@ export default function RoomCadPage() {
         setBusy(true);
         try {
             const result = await createParametricRoom(user, {
-                project_id: projectId, job_id: jobId, room_name: name.trim(),
+                project_id: projectId, room_name: name.trim(),
                 exterior_width_m: w, exterior_length_m: l,
                 wall_thickness_m: t, openings: features,
             });
@@ -162,7 +142,7 @@ export default function RoomCadPage() {
             if (!data.file?.id || !data.geometry?.requires_professional_review) {
                 throw new Error("Server did not confirm the persisted drawing and review status");
             }
-            setSaved({ fileId: data.file.id, geometry: data.geometry });
+            setSaved({ fileId: data.file.id, geometry: data.geometry });setCatalogRevision(v=>v+1);
         } catch (reason) {
             setError(reason instanceof Error ? reason.message : "Room generation failed");
         } finally {
@@ -239,8 +219,8 @@ export default function RoomCadPage() {
                         <h1 className="text-2xl font-semibold">Parametric CAD Room</h1>
                         <p className="text-sm text-slate-400">Generate a real dimensioned DXF from explicit room measurements.</p>
                         <Link className="underline text-emerald-300 text-sm" href="/workspace/templates">Manage room templates</Link>
-                        <Link className="ml-4 underline text-emerald-300 text-sm" href="/workspace/cad/layouts">Native multi-room CAD</Link>
-                        {templateName&&<p role="status">Loaded template: {templateName}. Review dimensions and select a project job before generating.</p>}
+                        <Link className="ml-4 underline text-emerald-300 text-sm" href={"/workspace/cad/layouts"+(projectId?"?project="+encodeURIComponent(projectId):"")}>Native multi-room CAD</Link>
+                        {templateName&&<p role="status">Loaded template: {templateName}. Review dimensions and choose the destination project.</p>}
                     </div>
                 </div>
                 <div className="rounded-xl border border-amber-400/30 p-4 text-sm text-amber-100">
@@ -252,32 +232,19 @@ export default function RoomCadPage() {
                 {!user?.access_token ? <p>Please sign in to generate CAD.</p> : (
                     <section className="rounded-xl border border-white/10 p-5 space-y-4">
                         <div className="space-y-2 rounded-lg border border-white/15 p-3">
-                            <label htmlFor="room-command" className="text-sm font-semibold">Interpret room requirements</label>
+                            <label htmlFor="room-command" className="text-sm font-semibold">Describe room measurements (optional)</label>
                             <textarea id="room-command" rows={3} maxLength={2000} value={roomCommand} onChange={e=>setRoomCommand(e.target.value)} className="w-full rounded border border-white/20 bg-slate-900 p-2 text-sm" placeholder="room Office width 5 m length 4 m wall 200 mm; door south at 1 m width 900 mm"/>
-                            <p className="text-xs text-slate-400">Local commands require explicit units and support one rectangular room, one door and one window. No external AI charges.</p>
-                            <label className="text-sm">Interpretation provider
-                                <select aria-label="Interpretation provider" className="ml-2 rounded bg-slate-900 p-2" value={interpretMode} onChange={e=>setInterpretMode(e.target.value==="gemini"?"gemini":"local")}>
-                                    <option value="local">Local explicit command (free API)</option>
-                                    <option value="gemini">Gemini text (1 package request per attempt; requires configuration)</option>
-                                </select>
-                            </label>
+                            <p className="text-xs text-slate-400">Optional: enter a measured room description to fill the form, or enter measurements directly below. No external AI charges.</p>
                             <button type="button" disabled={!projectId||!roomCommand.trim()||interpreting||busy} onClick={()=>void interpret()} className="block rounded border border-emerald-300 px-3 py-2 text-sm disabled:opacity-40">{interpreting?"Interpreting…":"Preview room specification"}</button>
                             {interpretNotice&&<p role="status" className="text-sm text-amber-200">{interpretNotice}</p>}
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <label className="text-sm">Project
                                 <select aria-label="CAD project" value={projectId}
-                                    onChange={(e) => setProjectId(e.target.value)}
+                                    disabled={busy||interpreting} onChange={(e) => setProjectId(e.target.value)}
                                     className="mt-1 w-full p-2 rounded bg-slate-900 border border-white/20">
-                                    {projects.length === 0 && <option value="">No projects</option>}
-                                    {projects.map((p) => <option value={p.id} key={p.id}>{p.input_text || p.id}</option>)}
-                                </select>
-                            </label>
-                            <label className="text-sm">Project job
-                                <select aria-label="CAD job" value={jobId} onChange={(e) => setJobId(e.target.value)}
-                                    className="mt-1 w-full p-2 rounded bg-slate-900 border border-white/20">
-                                    {jobs.length === 0 && <option value="">No jobs</option>}
-                                    {jobs.map(j => <option value={j.id} key={j.id}>{j.id.slice(0, 8)}</option>)}
+                                    <option value="">{projects.length?"Choose a project":"No projects"}</option>
+                                    {projects.map((p) => <option value={p.id} key={p.id}>{p.title || p.input_text || "Untitled project"}</option>)}
                                 </select>
                             </label>
                             <label className="text-sm">Room name
@@ -302,11 +269,9 @@ export default function RoomCadPage() {
                             {sideField("Door", door, setDoor)}
                             {sideField("Window", windowFeature, setWindowFeature)}
                         </div>
-                        {jobs.length === 0 && <p className="text-sm text-slate-400">
-                            Create an import job under <Link className="underline" href="/workspace/imports">Imports</Link> first.
-                        </p>}
+                        {!projectId && <p className="text-sm text-slate-400">Choose a project, or <Link className="underline" href="/workspace/projects">create one</Link> first.</p>}
                         <button type="button" onClick={() => void submit()}
-                            disabled={!jobId || busy || interpreting}
+                            disabled={!projectId || busy || interpreting}
                             className="rounded-lg bg-emerald-300 px-5 py-2 text-slate-950 font-semibold disabled:opacity-40">
                             {busy ? "Generating CAD…" : "Generate and save DXF"}
                         </button>
@@ -323,12 +288,12 @@ export default function RoomCadPage() {
                         </button>
                         {download && <a href={download} target="_blank" rel="noopener noreferrer"
                             className="block text-emerald-300 underline">Download saved DXF</a>}
-                        <Link href="/workspace/reviews" className="block underline text-sm">
+                        <Link href={"/workspace/reviews?project="+encodeURIComponent(projectId)+"&file="+encodeURIComponent(saved.fileId)} className="block underline text-sm">
                             Open Reviews to inspect this project drawing
                         </Link>
                     </section>
                 )}
-                {jobId && <RoomCommandPanel key={(user?.userId || "")+":"+jobId} user={user} jobId={jobId}/>}
+                {projectId && <RoomCommandPanel key={(user?.userId || "")+":"+projectId+":"+catalogRevision} user={user} projectId={projectId}/>}
             </div>
         </main>
     );
