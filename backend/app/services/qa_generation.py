@@ -20,8 +20,11 @@ QA_NOTICE = (
 
 
 def qa_generation_allowed(settings):
-    if not settings.QA_SYNTHETIC_GENERATION:
-        return False
+    return bool(settings.QA_SYNTHETIC_GENERATION and qa_database_allowed(settings))
+
+
+def qa_database_allowed(settings):
+    """Exact isolated QA project or disposable loopback test database."""
     environment = settings.ENVIRONMENT.strip().lower()
     project = settings.SUPABASE_PROJECT_ID
     try:
