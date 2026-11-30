@@ -1,0 +1,39 @@
+"""Measured building interpretation and genuine IFC interoperability."""
+import pytest
+from app.services.layout_brief_service import parse_layout_brief
+from app.services.parametric_ifc_service import build_space_ifc
+BRIEF="layout Office; room Reception at x 0 m y 0 m width 5000 mm length 400 cm wall 200 mm; room Meeting at x 5 m y 0 m width 4 m length 4 m wall 20 cm"
+
+def test_measured_brief_mixed_units():
+    result=parse_layout_brief(BRIEF)
+    assert result["room_count"]==2
+    assert result["spec"]["rooms"][0]["exterior_width_m"]==5
+    assert result["spec"]["rooms"][1]["x_m"]==5
+    assert result["interior_clear_area_m2"]==29.52
+
+@pytest.mark.parametrize("command",[BRIEF+"; add stairs",BRIEF.replace("x 5 m","x 4 m"),BRIEF.replace("width 4 m","width 4"),BRIEF+";",BRIEF.replace("room Meeting","room Reception"),BRIEF.replace("wall 20 cm","wall 3 m")])
+def test_invalid_or_incomplete_briefs_abstain(command):
+    with pytest.raises(ValueError):parse_layout_brief(command)
+
+def test_ifc_spatial_model_has_real_solid_geometry_and_quantities(tmp_path):
+    import ifcopenshell
+    import ifcopenshell.geom
+    spec=parse_layout_brief(BRIEF)["spec"]
+    raw,meta=build_space_ifc(spec,2.8)
+    model=ifcopenshell.file.from_string(raw.decode())
+    assert model.schema=="IFC4"
+    assert len(model.by_type("IfcBuildingStorey"))==1
+    assert len(model.by_type("IfcSpace"))==2
+    assert len(model.by_type("IfcExtrudedAreaSolid"))==2
+    assert all(s.Depth==2.8 for s in model.by_type("IfcExtrudedAreaSolid"))
+    assert sum(q.AreaValue for q in model.by_type("IfcQuantityArea"))==pytest.approx(29.52)
+    assert sum(q.VolumeValue for q in model.by_type("IfcQuantityVolume"))==pytest.approx(82.656)
+    for space in model.by_type("IfcSpace"):
+        shape=ifcopenshell.geom.create_shape(ifcopenshell.geom.settings(),space)
+        assert len(shape.geometry.verts)>=24
+    assert meta["engineering_accuracy_verified"] is False
+    assert not model.by_type("IfcWall")
+
+@pytest.mark.parametrize("height",[0,float("nan"),21,True])
+def test_invalid_ifc_height_rejected(height):
+    with pytest.raises(ValueError):build_space_ifc(parse_layout_brief(BRIEF)["spec"],height)
