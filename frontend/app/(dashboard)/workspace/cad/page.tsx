@@ -5,6 +5,7 @@ import RoomCommandPanel from "@/components/cad/RoomCommandPanel";
 import Link from "next/link";
 import { DraftingCompass, FileDown } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
+import {assetRequest,RoomTemplate} from "@/lib/api/personalAssets";
 import { createParametricRoom, getAllJobs, getAllProjects, getFileSignedUrl } from "@/lib/api/api";
 
 type Project = { id: string; input_text?: string | null };
@@ -51,6 +52,8 @@ export default function RoomCadPage() {
     const [error, setError] = useState<string | null>(null);
     const [saved, setSaved] = useState<{ fileId: string; geometry: Geometry } | null>(null);
     const [download, setDownload] = useState<string | null>(null);
+    const [templateName,setTemplateName]=useState("");
+    useEffect(()=>{const id=new URLSearchParams(window.location.search).get("template");if(!id||!user?.access_token)return;let active=true;assetRequest(user.access_token,"templates/"+encodeURIComponent(id)).then(r=>r.json()).then((t:RoomTemplate)=>{if(!active)return;setTemplateName(t.name);setName(t.spec.room_name);setWidth(String(t.spec.exterior_width_m));setLength(String(t.spec.exterior_length_m));setThickness(String(t.spec.wall_thickness_m));for(const [kind,update] of [["door",setDoor],["window",setWindowFeature]] as const){const o=t.spec.openings.find(x=>x.kind===kind);update(o?{enabled:true,side:o.side,offset:String(o.offset_m),width:String(o.clear_width_m)}:{enabled:false,side:"south",offset:"",width:""});}}).catch(e=>{if(active)setError(e.message);});return()=>{active=false;};},[user?.userId,user?.access_token]);
 
     useEffect(() => {
         if (!user?.access_token || !user.userId) return;
@@ -212,6 +215,8 @@ export default function RoomCadPage() {
                     <div>
                         <h1 className="text-2xl font-semibold">Parametric CAD Room</h1>
                         <p className="text-sm text-slate-400">Generate a real dimensioned DXF from explicit room measurements.</p>
+                        <Link className="underline text-emerald-300 text-sm" href="/workspace/templates">Manage room templates</Link>
+                        {templateName&&<p role="status">Loaded template: {templateName}. Review dimensions and select a project job before generating.</p>}
                     </div>
                 </div>
                 <div className="rounded-xl border border-amber-400/30 p-4 text-sm text-amber-100">
