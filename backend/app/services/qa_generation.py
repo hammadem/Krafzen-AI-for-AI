@@ -15,7 +15,7 @@ QA_GENERATION_MODE = "synthetic_qa"
 QA_NOTICE = (
     "SYNTHETIC QA ONLY - NOT AI-GENERATED. Fixed sample floor plan for "
     "testing persistence, previews and raster exports. Not based on your "
-    "prompt; dimensions, scale and compliance are NOT verified."
+    "prompt; dimensions, scale and compliance are NOT verified. Layered DXF uses declared synthetic test geometry."
 )
 
 
@@ -71,3 +71,80 @@ def synthetic_floor_plan():
     output = io.BytesIO()
     image.save(output, format="PNG")
     return "data:image/png;base64," + base64.b64encode(output.getvalue()).decode("ascii")
+
+
+# Native vector geometry uses the same fixed canvas coordinate system as the
+# preview. One hundred fixture pixels represent one declared test metre.
+# No measurement is inferred from an AI image.
+QA_LAYERS = {
+    "A-WALL": 7, "A-DOOR": 2, "A-GLAZ": 4, "A-FURN": 3,
+    "A-DIMS": 6, "A-TEXT": 7, "A-STRS": 30, "A-COLS": 1,
+    "A-HATCH": 8, "A-GRID": 5, "QA-NOTICE": 1,
+}
+
+
+def write_layered_fixture(path):
+    import ezdxf
+    from ezdxf import units
+
+    doc = ezdxf.new("R2013", setup=True)
+    doc.units = units.M
+    for name, color in QA_LAYERS.items():
+        doc.layers.new(name, dxfattribs={"color": color})
+    m = doc.modelspace()
+
+    def xy(p):
+        return ((p[0] - 100) / 100, (620 - p[1]) / 100)
+
+    def line(a, b, layer):
+        m.add_line(xy(a), xy(b), dxfattribs={"layer": layer})
+
+    def rect(a, b, layer):
+        x, y = a
+        u, v = b
+        m.add_lwpolyline([xy(p) for p in [(x,y),(u,y),(u,v),(x,v)]],
+                        close=True, dxfattribs={"layer": layer})
+
+    def label(p, value, layer="A-TEXT", height=.18):
+        m.add_text(value, dxfattribs={"layer": layer, "height": height,
+                                     "insert": xy(p)})
+
+    rect((100,145),(900,620),"A-WALL")
+    rect((112,157),(888,608),"A-WALL")
+    for a,b in [((490,151),(490,400)),((490,465),(490,614)),
+                ((106,405),(320,405)),((390,405),(490,405)),
+                ((495,355),(650,355)),((720,355),(894,355))]:
+        line(a,b,"A-WALL")
+    for center, radius, start, end in [((320,405),.70,0,90),
+                                        ((490,465),.65,0,90)]:
+        m.add_arc(xy(center),radius,start,end,dxfattribs={"layer":"A-DOOR"})
+        x,y=center
+        line((x,y),(x,y-100*radius),"A-DOOR")
+    for a,b in [((200,145),(350,145)),((710,620),(850,620))]:
+        line(a,b,"A-GLAZ")
+        line((a[0],a[1]+5),(b[0],b[1]+5),"A-GLAZ")
+    for a,b in [((155,205),(330,350)),((560,190),(830,255)),
+                ((560,435),(830,555))]:
+        rect(a,b,"A-FURN")
+    for p,t in [((155,163),"ROOM A"),((550,278),"ROOM B"),
+                ((150,475),"ROOM C"),((560,380),"ROOM D")]:
+        label(p,t)
+    rect((350,490),(450,590),"A-STRS")
+    for y in range(500,590,10):
+        line((350,y),(450,y),"A-STRS")
+    for x,y in [(125,170),(865,170),(125,585),(865,585)]:
+        rect((x,y),(x+15,y+15),"A-COLS")
+    hatch=m.add_hatch(dxfattribs={"layer":"A-HATCH"})
+    hatch.set_pattern_fill("ANSI31",scale=.05)
+    hatch.paths.add_polyline_path([xy(p) for p in [(520,490),(550,490),(550,550),(520,550)]],is_closed=True)
+    line((75,120),(75,645),"A-GRID")
+    line((75,645),(925,645),"A-GRID")
+    for p1,p2,base,angle in [((0,0),(8,0),(0,-.45),0),
+                               ((0,0),(0,4.75),(-.45,0),90)]:
+        dim=m.add_linear_dim(base=base,p1=p1,p2=p2,angle=angle,
+                             dxfattribs={"layer":"A-DIMS"},
+                             override={"dimtxt":.15,"dimasz":.12,"dimdec":2})
+        dim.render()
+    label((100,80),"SYNTHETIC QA ONLY - NOT FOR CONSTRUCTION","QA-NOTICE",.25)
+    label((100,700),"FIXTURE GEOMETRY ONLY - NO ENGINEERING APPROVAL","QA-NOTICE",.2)
+    doc.saveas(path)
