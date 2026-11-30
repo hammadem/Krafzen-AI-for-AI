@@ -418,6 +418,9 @@ def main():
         assert not settings.GEMINI_ALLOW_PAID_ROOM_INTERPRETATION
         check(client.post(command_path,headers=headers,json={**command,"mode":"gemini"}),503)
         candidate=check(client.post(command_path,headers=headers,json=command)).json()
+        auto=check(client.post(command_path,headers=headers,json={**command,"mode":"auto"})).json()
+        assert auto["mode"]=="local" and auto["spec"]==candidate["spec"]
+        check(client.post(command_path,headers=headers,json={**command,"mode":"auto","command":"room without explicit units"}),422)
         with psycopg2.connect(dsn) as con, con.cursor() as cur:
             cur.execute("SELECT plan_requests_remaining FROM public.user_subscriptions WHERE user_id=%s",(uid,))
             assert cur.fetchone()[0]==before_interpret
@@ -538,6 +541,33 @@ def main():
         layout_doc=ezdxf.read(io.StringIO(layout_bytes.content.decode("utf-8")))
         assert layout_doc.units==6 and len(layout_doc.modelspace().query("DIMENSION"))==4
         assert not layout_doc.audit().errors
+        source=check(client.get(layout_path+"/"+layout_id+"/spec",headers=headers)).json()
+        assert source["file_id"]==layout_id and source["spec"]==layout["geometry"]["spec"]
+        assert client.get(layout_path+"/"+layout_id+"/spec",headers=other).status_code in (403,404)
+        revised_spec=json.loads(json.dumps(source["spec"]))
+        revised_spec["name"]="Native layout revision"
+        revised=check(client.post(layout_path+"/preview",headers=headers,json={"project_id":p,"spec":revised_spec})).json()
+        rev_payload={"project_id":p,"spec":revised_spec,"expected_spec_sha256":revised["geometry"]["spec_sha256"],"parent_file_id":layout_id,"expected_parent_sha256":source["source_sha256"]}
+        check(client.post(layout_path,headers=headers,json={**rev_payload,"expected_parent_sha256":"0"*64}),409)
+        revision=check(client.post(layout_path,headers=headers,json=rev_payload),201).json()
+        assert revision["file"]["version"]==2 and revision["geometry"]["parent_file_id"]==layout_id
+        assert check(client.get(layout_path+"/"+layout_id+"/spec",headers=headers)).json()["source_sha256"]==source["source_sha256"]
+        interpreted=check(client.post(layout_path+"/interpret",headers=headers,json={"project_id":p,"command":"layout Measured office; room A at x 0 m y 0 m width 5000 mm length 4 m wall 200 mm; room B at x 5 m y 0 m width 4 m length 4 m wall 200 mm"})).json()
+        assert interpreted["requires_confirmation"] and interpreted["geometry"]["room_count"]==2
+        arranged=check(client.post(layout_path+"/arrange",headers=headers,json={"project_id":p,"spec":{"name":"Arranged QA","envelope_width_m":10,"envelope_length_m":5,"gap_m":1,"rooms":[{"room_name":"A","exterior_width_m":5,"exterior_length_m":4,"wall_thickness_m":.2},{"room_name":"B","exterior_width_m":4,"exterior_length_m":4,"wall_thickness_m":.2}]}})).json()
+        assert arranged["requires_confirmation"] and arranged["geometry"]["spec"]["rooms"][1]["x_m"]==6
+
+        model=check(client.post(layout_path+"/"+layout_id+"/space-ifc",headers=headers,json={"expected_source_sha256":source["source_sha256"],"clear_height_m":2.8}),201).json()
+        model_id=model["file"]["id"]
+        assert model["geometry"]["space_count"]==2
+        assert client.post(layout_path+"/"+layout_id+"/space-ifc",headers=other,json={"expected_source_sha256":source["source_sha256"],"clear_height_m":2.8}).status_code in (403,404)
+        query=check(client.post(base+"/bim/files/"+model_id+"/query",headers=headers,json={"mode":"count","entity_class":"IfcSpace"})).json()
+        assert query["result"]["match_count"]==2 and query["source_sha256"]==model["geometry"]["source_sha256"]
+        mesh=check(client.get(base+"/bim/files/"+model_id+"/mesh",headers=headers)).json()
+        assert len(mesh["mesh"]["elements"])==2 and all(e["ifc_type"]=="IfcSpace" for e in mesh["mesh"]["elements"])
+        note("Layout revisions and IFC","Source integrity, immutable revision, measured brief and genuine IFC space query verified")
+
+
         note("Native layout","Actual two-room shared-door geometry, explicit confirmation, private persisted CAD artifact and tenant denial")
 
         edit_path=base+"/cad/rooms/"+fid
