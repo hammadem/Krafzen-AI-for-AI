@@ -25,6 +25,8 @@ REQUIRED = {
     "paid_subscription_schema": ("user_subscriptions", "last_paid_at"),
     "project_archive_schema": ("projects", "archived_at"),
     "project_metadata_schema": ("projects", "title,description,project_type,lifecycle_stage"),
+    "room_template_schema": ("room_templates", "id,user_id,name,category,spec,updated_at"),
+    "profile_avatar_schema": ("profile_avatars", "user_id,kind,updated_at"),
     "field_notes_schema": ("field_observation_notes", "id,inspection_id,kind,body"),
     "asbuilt_comparison_schema": ("asbuilt_comparisons", "id"),
     "drawing_redline_schema": ("drawing_redlines", "id"),
