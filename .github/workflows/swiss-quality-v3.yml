@@ -1,0 +1,27 @@
+name: Swiss 2D polygon quality gates V3
+on:
+  push:
+    branches: ["exp/model-quality-gates-20261130"]
+    paths: ["backend/scripts/train_swiss_geometry_v3.py",".github/workflows/swiss-quality-v3.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: curl --fail --location --proto '=https' --connect-timeout 30 --max-time 1500 --retry 2 --retry-max-time 1500 --max-filesize 1000000000 -o /tmp/swiss-dwellings.zip 'https://zenodo.org/records/7788422/files/swiss-dwellings-v3.0.0.zip?download=1'
+      - run: pip install ifcopenshell==0.9.0.post1 requests==2.34.2 numpy==2.2.5 shapely==2.1.2 scikit-learn==1.6.1
+      - run: python backend/scripts/train_swiss_geometry_v3.py --archive /tmp/swiss-dwellings.zip --output-dir /tmp/swiss-v3
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: swiss-v3-quality-evidence
+          path: /tmp/swiss-v3
+          retention-days: 14
+          if-no-files-found: warn
