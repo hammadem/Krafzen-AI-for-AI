@@ -1,6 +1,6 @@
 "use client";
 import {useEffect,useRef,useState} from "react";
-import {getAllFiles,getFileSignedUrl} from "@/lib/api/api";
+import {getProjectFiles,getFileSignedUrl} from "@/lib/api/api";
 import {getApiBaseUrl} from "@/lib/api/utils";
 type LocalSpeech = {
  processLocally:boolean;lang:string;interimResults:boolean;continuous:boolean;
@@ -11,7 +11,7 @@ type LocalSpeech = {
 type LocalSpeechConstructor={new():LocalSpeech;available?:(o:{langs:string[];processLocally:boolean})=>Promise<string>;install?:(o:{langs:string[];processLocally:boolean})=>Promise<boolean>};
 type Source={id:string;name?:string;import_metadata?:{generation_method?:string}};
 type Preview={file_id:string;source_sha256:string;geometry:Record<string,unknown>;command:string};
-export default function RoomCommandPanel({user,jobId}:{user:User|null;jobId:string}){
+export default function RoomCommandPanel({user,projectId}:{user:User|null;projectId:string}){
  const [sources,setSources]=useState<Source[]>([]),[selected,setSelected]=useState(""),[command,setCommand]=useState(""),[preview,setPreview]=useState<Preview|null>(null),[saved,setSaved]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState(""),[link,setLink]=useState(""),[refresh,setRefresh]=useState(0);
  const speech=useRef<LocalSpeech|null>(null);
  const speechEpoch=useRef(0);
@@ -43,7 +43,7 @@ export default function RoomCommandPanel({user,jobId}:{user:User|null;jobId:stri
    }catch(e){if(epoch===speechEpoch.current)setError(e instanceof Error?e.message:"Speech unavailable");}
    finally{if(epoch===speechEpoch.current)setCheckingSpeech(false);}
  }
- useEffect(()=>{if(!user||!jobId)return;let active=true;setSources([]);setSelected("");setPreview(null);setSaved("");setLink("");getAllFiles(user,jobId).then(r=>{if(!r.ok)throw Error(r.error?.message||"Unable to load drawings");if(active){const data=Array.isArray(r.data)?r.data as unknown as Source[]:[];setSources(data.filter(f=>f.import_metadata?.generation_method==="parametric_room_v1"));}}).catch(e=>{if(active)setError(e.message);});return()=>{active=false;};},[user?.access_token,jobId,refresh]);
+ useEffect(()=>{if(!user||!projectId)return;let active=true;setSources([]);setSelected("");setPreview(null);setSaved("");setLink("");getProjectFiles(user,projectId).then(r=>{if(!r.ok)throw Error(r.error?.message||"Unable to load drawings");if(active){const data=Array.isArray(r.data)?r.data as unknown as Source[]:[];setSources(data.filter(f=>f.import_metadata?.generation_method==="parametric_room_v1"));}}).catch(e=>{if(active)setError(e.message);});return()=>{active=false;};},[user?.access_token,projectId,refresh]);
  async function edit(apply:boolean){
    if(!user?.access_token||!selected||!command.trim()||busy)return;
    setBusy(true);setError("");setLink("");
@@ -67,7 +67,7 @@ export default function RoomCommandPanel({user,jobId}:{user:User|null;jobId:stri
  <p className="text-xs text-slate-400">Only supported on-device speech recognition is used. Review and correct the transcript before previewing; audio is never sent to Krafzen by this control.</p>
  <p className="text-xs">Examples: set length to 15 ft; add door on south at 1 m width 900 mm; move opening 1 to east at 1 m; resize opening 1 to 900 mm; remove opening 1; rename room to Office.</p>
  <button type="button" disabled={busy||recording||checkingSpeech||!selected||!command.trim()} onClick={()=>void edit(false)} className="rounded border p-2 disabled:opacity-40">Preview edit</button>
- {preview&&<div className="space-y-2"><pre className="whitespace-pre-wrap break-all max-h-64 overflow-auto text-xs">{JSON.stringify(preview.geometry,null,2)}</pre><button type="button" disabled={busy} onClick={()=>void edit(true)} className="rounded bg-emerald-300 text-slate-950 p-2">Confirm and save revised DXF</button></div>}
+ {preview&&<div className="space-y-2"><dl className="grid grid-cols-2 gap-2 text-sm">{[["Room",preview.geometry.room_name],["Exterior width (m)",preview.geometry.exterior_width_m],["Exterior length (m)",preview.geometry.exterior_length_m],["Wall thickness (m)",preview.geometry.wall_thickness_m],["Interior clear area (m²)",preview.geometry.interior_clear_area_m2]].map(([label,value])=><div key={String(label)}><dt className="text-slate-400">{String(label)}</dt><dd>{String(value??"—")}</dd></div>)}</dl><details><summary>Opening dimensions and technical details</summary><pre className="whitespace-pre-wrap break-all max-h-64 overflow-auto text-xs">{JSON.stringify(preview.geometry,null,2)}</pre></details><button type="button" disabled={busy} onClick={()=>void edit(true)} className="rounded bg-emerald-300 text-slate-950 p-2">Confirm and save revised DXF</button></div>}
  {saved&&<div><p role="status">Revised drawing saved. Original retained.</p><button className="underline" type="button" onClick={()=>void download()}>Request private download</button>{link&&<a className="block underline" href={link} target="_blank" rel="noreferrer">Download revised DXF</a>}</div>}
  {error&&<p role="alert" className="text-red-300">{error}</p>}</section>;
 }
