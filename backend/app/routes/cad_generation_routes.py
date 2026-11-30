@@ -1,6 +1,7 @@
 """Paid, authenticated parametric drawing generation from explicit dimensions."""
 import hashlib
 from uuid import UUID, uuid4
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.concurrency import run_in_threadpool
@@ -12,6 +13,8 @@ from app.services.cad_command_service import propose_room_edit
 from app.db.queries.job_queries import get_job
 from app.db.queries.project_queries import get_project
 from app.middlewares.auth import require_auth
+from app.core.config import settings
+from app.services.room_interpretation import parse_explicit_room, interpret_with_gemini
 from app.services.activity_service import record_audit_event
 from app.services.parametric_cad_service import build_room_dxf
 from app.utils.storage_service import storage_service
@@ -34,6 +37,39 @@ class RoomRequest(BaseModel):
     exterior_length_m: float = Field(ge=1, le=100, allow_inf_nan=False)
     wall_thickness_m: float = Field(gt=0, le=5, allow_inf_nan=False)
     openings: list[OpeningRequest] = Field(default_factory=list, max_length=20)
+
+
+class RoomInterpretRequest(BaseModel):
+    project_id: UUID
+    command: str = Field(min_length=1, max_length=2000)
+    mode: Literal["local", "gemini"] = "local"
+
+
+@router.post("/rooms/interpret")
+async def interpret_room(payload: RoomInterpretRequest, user: dict = Depends(require_auth)):
+    """Return a candidate only. No storage, generation, or provider fallback."""
+    project = await get_project(str(payload.project_id), user)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    if project.get("archived_at"):
+        raise HTTPException(status_code=409, detail="Restore the project before interpreting a room")
+    if project.get("workspace_id"):
+        raise HTTPException(status_code=503, detail="Organization CAD requires verified regional processing")
+    try:
+        if payload.mode == "local":
+            spec, geometry = await run_in_threadpool(parse_explicit_room, payload.command)
+        else:
+            if settings.QA_SYNTHETIC_GENERATION:
+                raise HTTPException(status_code=503, detail="Paid room interpretation is unavailable in synthetic QA mode")
+            spec, geometry = await interpret_with_gemini(payload.command, settings)
+    except ValueError as exc:
+        # Pydantic validation errors can contain input; do not echo provider payloads.
+        raise HTTPException(status_code=422, detail="Unsupported or incomplete room specification. Review explicit dimensions and openings.") from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail="Room interpretation provider unavailable") from exc
+    return {"spec": spec, "geometry": geometry, "mode": payload.mode,
+            "requires_confirmation": True, "prompt_fidelity_verified": payload.mode == "local",
+            "engineering_accuracy_verified": False}
 
 
 @router.post("/rooms", status_code=201)
