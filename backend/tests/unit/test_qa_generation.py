@@ -52,6 +52,7 @@ def test_fixture_is_repeatable_valid_png_with_nonblank_pixels():
         assert image.size == (1000, 760)
         assert image.getpixel((100, 145)) == (0, 0, 0)
         assert image.getpixel((0, 0)) == (255, 255, 255)
+    with Image.open(io.BytesIO(base64.b64decode(uri.split(",", 1)[1], validate=True))) as image:
         image.verify()
     assert "NOT AI-GENERATED" in QA_NOTICE
     assert "compliance are NOT verified" in QA_NOTICE
