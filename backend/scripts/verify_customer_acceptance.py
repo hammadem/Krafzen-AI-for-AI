@@ -418,6 +418,9 @@ def main():
         assert not settings.GEMINI_ALLOW_PAID_ROOM_INTERPRETATION
         check(client.post(command_path,headers=headers,json={**command,"mode":"gemini"}),503)
         candidate=check(client.post(command_path,headers=headers,json=command)).json()
+        auto=check(client.post(command_path,headers=headers,json={**command,"mode":"auto"})).json()
+        assert auto["mode"]=="local" and auto["spec"]==candidate["spec"]
+        check(client.post(command_path,headers=headers,json={**command,"mode":"auto","command":"room without explicit units"}),422)
         with psycopg2.connect(dsn) as con, con.cursor() as cur:
             cur.execute("SELECT plan_requests_remaining FROM public.user_subscriptions WHERE user_id=%s",(uid,))
             assert cur.fetchone()[0]==before_interpret
