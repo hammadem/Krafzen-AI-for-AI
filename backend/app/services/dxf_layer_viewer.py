@@ -50,7 +50,7 @@ def inspect_drawing(raw: bytes):
         if tuple(normal)!=(0,0,1):
             return False
         if kind=="LINE":
-            a,b=point(*e.dxf.start[:2]),point(*e.dxf.end[:2])
+            a,b=point(*tuple(e.dxf.start)[:2]),point(*tuple(e.dxf.end)[:2])
             append(layer,{"kind":"poly","points":[a,b],"closed":False},[a,b])
         elif kind=="LWPOLYLINE":
             if len(e)>MAX_VERTICES-len(points):
@@ -61,7 +61,7 @@ def inspect_drawing(raw: bytes):
             p=[point(v[0],v[1]) for v in vs]
             append(layer,{"kind":"poly","points":p,"closed":bool(e.closed)},p)
         elif kind in ("CIRCLE","ARC"):
-            x,y=point(*e.dxf.center[:2]); radius=float(e.dxf.radius)
+            x,y=point(*tuple(e.dxf.center)[:2]); radius=float(e.dxf.radius)
             if not isfinite(radius) or radius<=0 or radius>=1e10:
                 raise ValueError("Invalid drawing radius")
             if kind=="CIRCLE":
@@ -79,7 +79,7 @@ def inspect_drawing(raw: bytes):
                          y+radius*sin((start+sweep*i/n)*pi/180)) for i in range(n+1)]
                 append(layer,{"kind":"poly","points":p,"closed":False},p)
         elif kind=="TEXT":
-            p=point(*e.dxf.insert[:2]); height=float(e.dxf.height)
+            p=point(*tuple(e.dxf.insert)[:2]); height=float(e.dxf.height)
             rotation=float(e.dxf.get("rotation",0))
             if not isfinite(height) or height<=0 or height>=1e9 or not isfinite(rotation):
                 return False
