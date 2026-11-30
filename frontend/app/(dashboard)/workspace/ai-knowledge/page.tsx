@@ -2,7 +2,8 @@
 import Link from "next/link";
 import {useApiResource} from "@/hooks/useApiResource";
 import {getAecModelRegistry} from "@/lib/api/api";
-type Model={name:string;mode:string;runtime_available:boolean;training_count?:number;evaluation_count?:number;correct?:number;baseline_correct?:number;accepted_count?:number;accepted_correct?:number;class_results?:{label:string;correct:number;total:number}[];scope:string;workspace_path?:string;workflow_run?:string;artifact?:string;artifact_retention_days?:number;source_sha256?:string};
+type Independent={correct:number;total:number;baseline_correct:number;macro_f1?:number;scope:string;source_url:string;license:string;limitation:string;class_results?:{label:string;correct:number;total:number}[]};
+type Model={name:string;mode:string;runtime_available:boolean;training_count?:number;evaluation_count?:number;correct?:number;baseline_correct?:number;accepted_count?:number;accepted_correct?:number;class_results?:{label:string;correct:number;total:number}[];scope:string;workspace_path?:string;workflow_run?:string;artifact?:string;artifact_retention_days?:number;source_sha256?:string;optimizer_steps?:number;previous_adapter_correct?:number;development_count?:number;selected_candidate?:string;development_macro_f1?:Record<string,number>;independent_evaluation?:Independent};
 type Source={name:string;url:string;license:string;commercial_use:string;format:string;category:string;processing:string;training_use:string;version:string};
 type Reference={dataset_id:string;title:string;schema:string;source_url:string;sha256:string;license:string};
 type Registry={reference_count:number;references:Reference[];datasets:Source[];models:Model[];scope:string};
@@ -28,10 +29,21 @@ export default function AiKnowledge(){
  {m.baseline_correct!==undefined&&<p>Baseline: {m.baseline_correct}/{m.evaluation_count}</p>}
  {m.accepted_count!==undefined&&<div className="text-sm space-y-1"><p>Raw top-choice accuracy: {m.correct}/{m.evaluation_count}</p><p>Confidence threshold accepted: {m.accepted_count}/{m.evaluation_count}; correct among accepted: {m.accepted_correct}/{m.accepted_count}. Remaining crops were abstentions on this synthetic holdout.</p><p className="text-amber-200">Not validated on independent real-world drawings.</p></div>}
  {m.class_results&&<details className="text-sm"><summary>Per-class raw evaluation results</summary>{m.class_results.map(c=><p key={c.label}>{c.label.replaceAll("_"," ")}: {c.correct}/{c.total}</p>)}</details>}
+ {m.optimizer_steps!==undefined&&<p>Optimizer steps: {m.optimizer_steps}; previous adapter: {m.previous_adapter_correct}/{m.evaluation_count}.</p>}
+ {m.selected_candidate&&<p>Selected on {m.development_count} development rows: {m.selected_candidate.replaceAll("_"," ")}. No better candidate found.</p>}
+ {m.development_macro_f1&&<details className="text-sm"><summary>Building-disjoint development macro F1</summary>{Object.entries(m.development_macro_f1).map(([k,v])=><p key={k}>{k.replaceAll("_"," ")}: {(v*100).toFixed(2)}%</p>)}</details>}
+ {m.independent_evaluation&&<section className="rounded border border-amber-400/30 p-3 space-y-2 text-sm">
+ <h3 className="font-semibold">Independent-source evaluation</h3>
+ <p>{m.independent_evaluation.correct}/{m.independent_evaluation.total} correct ({(100*m.independent_evaluation.correct/m.independent_evaluation.total).toFixed(1)}%); baseline {m.independent_evaluation.baseline_correct}/{m.independent_evaluation.total}.</p>
+ {m.independent_evaluation.macro_f1!==undefined&&<p>Macro F1: {(m.independent_evaluation.macro_f1*100).toFixed(1)}%</p>}
+ {m.independent_evaluation.class_results?.map(c=><p key={c.label}>{c.label}: {c.correct}/{c.total}</p>)}
+ <p>{m.independent_evaluation.scope}</p><p className="text-amber-200">{m.independent_evaluation.limitation}</p>
+ <a className="underline" href={m.independent_evaluation.source_url} target="_blank" rel="noreferrer">Independent reference source</a><p>{m.independent_evaluation.license}</p>
+ </section>}
  <p className="text-sm">{m.scope}</p>
  {m.workspace_path&&<Link className="underline" href={m.workspace_path}>Open workflow</Link>}
  {m.workflow_run&&<a className="block underline" href={m.workflow_run} target="_blank" rel="noreferrer">Training run evidence</a>}
- {m.artifact&&<a className="block underline" href={m.artifact} target="_blank" rel="noreferrer">Experimental adapter and metrics ({m.artifact_retention_days}-day CI retention)</a>}
+ {m.artifact&&<a className="block underline" href={m.artifact} target="_blank" rel="noreferrer">Experimental model and metrics ({m.artifact_retention_days}-day CI retention)</a>}
  </article>)}</section>
  <section className="rounded-xl border border-white/10 p-4 space-y-3"><h2 className="font-semibold">Approved IFC references ({data.reference_count})</h2>
  {data.references.map(row=><details key={row.dataset_id} className="border-b border-white/10 pb-2 text-sm"><summary>{row.title} · {row.schema}</summary><p>{row.license}</p><p className="break-all text-xs">SHA-256: {row.sha256}</p><a className="underline" href={row.source_url} target="_blank" rel="noreferrer">Original source</a></details>)}

@@ -4,14 +4,29 @@
   "license": "Apache-2.0 base; CC BY 4.0 IFC corpus attribution retained",
   "training_rows": 101,
   "evaluation_rows": 8,
-  "optimizer_steps": 24,
+  "optimizer_steps": 128,
   "before_correct": 0,
-  "after_correct": 6,
+  "after_correct": 8,
   "source_sha256": "e7b5e2a924289684ed0d3dc20f913abb19d2c3939e5454a5d3311dbcd5966bd6",
-  "workflow_run": "https://github.com/hammadem/Krafzen-AI-for-AI/actions/runs/46058268275",
-  "artifact": "https://github.com/hammadem/Krafzen-AI-for-AI/actions/runs/46058268275/artifacts/15226789651",
+  "workflow_run": "https://github.com/hammadem/Krafzen-AI-for-AI/actions/runs/46444547826",
+  "artifact": "https://github.com/hammadem/Krafzen-AI-for-AI/actions/runs/46444547826/artifacts/15389874496",
   "artifact_retention_days": 7,
-  "source_revision": "cb1830ef41ed1248acd6572b52ae341f31c50b94",
+  "source_revision": "f7f0209c0e9618952702d695de843099070a753b",
   "production_approved": false,
-  "scope": "Held-out IFC reference answer extraction, not independent engineering evaluation. No runtime inference on staging."
+  "scope": "Held-out IFC reference answer extraction, not architectural reasoning. The independent-source transfer result is inadequate for runtime activation.",
+  "previous_adapter_correct": 6,
+  "previous_adapter_steps": 24,
+  "independent_evaluation": {
+    "correct": 10,
+    "total": 19,
+    "baseline_correct": 0,
+    "scope": "Two hash-pinned public IFC files from a different repository; they may be related revisions. Exact product-count and schema extraction from provided evidence, not native Revit execution.",
+    "source_url": "https://github.com/magnetar-io/revit-test-datasets/tree/fd755e18cec40ed016d06b082f420d796571fef1",
+    "license": "MIT — Copyright (c) 2021 magnetar-io",
+    "source_sha256": [
+      "d07c7462aee22640661faed5262cf802ce0fcbc663f312961a39be92bf857050",
+      "bfdf36ffb0bb768f3409d818403990e64d4c262c6780603be87f8077387ad86d"
+    ],
+    "limitation": "Incorrect multi-digit product counts, including 360 walls predicted as 6; use deterministic IFC queries instead."
+  }
 }

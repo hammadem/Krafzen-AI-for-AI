@@ -27,8 +27,9 @@ def main():
     p=argparse.ArgumentParser()
     p.add_argument("--output-dir",type=Path,required=True)
     p.add_argument("--steps",type=int,default=24)
+    p.add_argument("--independent-revit",action="store_true")
     args=p.parse_args()
-    if not 1<=args.steps<=64:raise ValueError("CPU experiment step limit is 64")
+    if not 1<=args.steps<=128:raise ValueError("CPU experiment step limit is 128")
     import torch
     from transformers import AutoModelForCausalLM,AutoTokenizer
     from peft import LoraConfig,get_peft_model
@@ -38,15 +39,47 @@ def main():
     evaluation=[r for r in rows if r["split"]=="test"]
     if not training or not evaluation:raise ValueError("Missing source-disjoint data")
     if {r["source_group"] for r in training}&{r["source_group"] for r in evaluation}:raise ValueError("Source overlap")
+    external=[]
+    external_sources=[]
+    if args.independent_revit:
+        import tempfile
+        from collections import Counter
+        import ifcopenshell
+        from scripts.verify_public_revit_fixture import FIXTURES,fetch_fixture,REPOSITORY,REVISION as IFC_REVISION,LICENSE_URL
+        with tempfile.TemporaryDirectory(prefix="independent-ifc-") as folder:
+            for name,size,digest in FIXTURES:
+                if not name.endswith(".ifc"):continue
+                assert digest not in {r["source_sha256"] for r in rows}
+                model=ifcopenshell.open(str(fetch_fixture(name,size,digest,Path(folder))))
+                counts=dict(sorted(Counter(x.is_a() for x in model.by_type("IfcProduct")).items()))
+                evidence={"schema":model.schema,"product_counts":counts}
+                questions=[("What IFC schema does this reference model declare?",model.schema)]
+                # Choose up to twelve classes without tuning to model outcomes.
+                questions.extend((f"How many {k} product instances are in this reference model?",str(v)) for k,v in list(counts.items())[:12])
+                for question,answer in questions:
+                    external.append({"dataset_id":name,"question":question,"answer":answer,
+                       "prompt":"Read the supplied reference-model evidence. Return only the exact answer. Do not infer unknown values.\nEvidence: "+json.dumps(evidence,sort_keys=True)+"\nQuestion: "+question})
+                external_sources.append({"name":name,"sha256":digest,"source":REPOSITORY,"revision":IFC_REVISION,"license":"MIT","license_url":LICENSE_URL,"attribution":"Copyright (c) 2021 magnetar-io"})
+        if not external:raise ValueError("No independent reference cases")
     args.output_dir.mkdir(parents=True,exist_ok=True)
-    tokenizer=AutoTokenizer.from_pretrained(BASE,revision=REVISION,trust_remote_code=False)
-    model=AutoModelForCausalLM.from_pretrained(BASE,revision=REVISION,trust_remote_code=False,
+    from huggingface_hub import snapshot_download
+    source=Path(snapshot_download(repo_id=BASE,revision=REVISION,
+        allow_patterns=["config.json","generation_config.json","tokenizer.json","tokenizer_config.json",
+                        "special_tokens_map.json","vocab.json","merges.txt","model.safetensors","model.safetensors.index.json","model-*.safetensors"],
+        max_workers=2))
+    config=json.loads((source/"config.json").read_text())
+    if not isinstance(config.get("model_type"),str) or not config["model_type"]:
+        raise ValueError("Pinned upstream config lacks model_type; refusing to invent architecture")
+    if not list(source.glob("*.safetensors")):raise ValueError("Pinned safetensors unavailable")
+    print("PINNED BASE CONFIG",config["model_type"],"revision",REVISION,flush=True)
+    tokenizer=AutoTokenizer.from_pretrained(source,local_files_only=True,trust_remote_code=False)
+    model=AutoModelForCausalLM.from_pretrained(source,local_files_only=True,trust_remote_code=False,
         use_safetensors=True,torch_dtype=torch.float32)
     def prompt_text(row):
         return tokenizer.apply_chat_template([{"role":"user","content":row["prompt"]}],tokenize=False,add_generation_prompt=True)
-    def evaluate(net):
+    def evaluate(net, cases):
         net.eval();results=[]
-        for row in evaluation[:12]:
+        for row in cases:
             inputs=tokenizer(prompt_text(row),return_tensors="pt",truncation=True,max_length=768)
             with torch.no_grad():
                 generated=net.generate(**inputs,max_new_tokens=48,do_sample=False,pad_token_id=tokenizer.eos_token_id)
@@ -55,7 +88,8 @@ def main():
             results.append({"dataset_id":row["dataset_id"],"question":row["question"],"expected":row["answer"],
                             "prediction":predicted,"exact_match":norm(predicted)==norm(row["answer"])})
         return {"count":len(results),"correct":sum(x["exact_match"] for x in results),"results":results}
-    before=evaluate(model)
+    before=evaluate(model,evaluation)
+    independent_before=evaluate(model,external) if external else None
     model=get_peft_model(model,LoraConfig(r=8,lora_alpha=16,target_modules=["q_proj","v_proj"],lora_dropout=0.05,task_type="CAUSAL_LM"))
     optimizer=torch.optim.AdamW((p for p in model.parameters() if p.requires_grad),lr=3e-4)
     model.train();losses=[]
@@ -75,7 +109,8 @@ def main():
         losses.append(float(loss.detach()))
         print(f"step {step+1} loss {losses[-1]:.5f}",flush=True)
     if not losses:raise ValueError("No training steps completed")
-    after=evaluate(model)
+    after=evaluate(model,evaluation)
+    independent_after=evaluate(model,external) if external else None
     model.save_pretrained(args.output_dir/"adapter",safe_serialization=True)
     tokenizer.save_pretrained(args.output_dir/"tokenizer")
     corpus="\n".join(json.dumps(r,sort_keys=True) for r in rows)
@@ -83,9 +118,10 @@ def main():
             "train_rows":len(training),"heldout_rows":len(evaluation),"steps":len(losses),"losses":losses,
             "source_sha256":hashlib.sha256(corpus.encode()).hexdigest(),"before":before,"after":after,
             "scope":"Source-group-separated reference extraction experiment, not independent real-world design evaluation.",
-            "production_approved":False}
+            "production_approved":False,"independent_source_evaluation":{"sources":external_sources,"before":independent_before,"after":independent_after,"scope":"Different public repository; two reference IFC files, possible related source revisions. Counts extracted deterministically; not architectural reasoning or native Revit execution."}}
     (args.output_dir/"evaluation.json").write_text(json.dumps(report,indent=2)+"\n")
     (args.output_dir/"source_manifest.jsonl").write_text(corpus+"\n")
-    print(json.dumps({k:v for k,v in report.items() if k not in ("before","after","losses")}))
+    print(json.dumps({k:v for k,v in report.items() if k not in ("before","after","losses","independent_source_evaluation")}))
     print(f"Exact match before {before['correct']}/{before['count']}; after {after['correct']}/{after['count']}")
+    if external: print(f"INDEPENDENT IFC exact match before {independent_before['correct']}/{independent_before['count']}; after {independent_after['correct']}/{independent_after['count']}")
 if __name__=="__main__":main()
