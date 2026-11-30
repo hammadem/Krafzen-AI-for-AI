@@ -496,7 +496,7 @@ def main():
 
 
         catalog=check(client.get(base+"/files/project/"+fresh,headers=headers)).json()
-        assert [row["id"] for row in catalog]==[new_room["id"]]
+        assert {row["id"] for row in catalog}=={new_room["id"],revision["file"]["id"]}
         check(client.get(base+"/files/project/"+fresh,headers=other),404)
         check(client.post(base+"/cad/rooms",headers=headers,json={**simple_room,"job_id":j}),404)
         if scanner_available():
@@ -504,7 +504,7 @@ def main():
                 data={"project_id":fresh},files={"upload":("project-first-source.dxf",drawing(),"application/dxf")}),201).json()
             assert scanned["project_id"]==fresh and scanned["job_id"]!=new_room["job_id"]
             catalog=check(client.get(base+"/files/project/"+fresh,headers=headers)).json()
-            assert {row["id"] for row in catalog}=={new_room["id"],scanned["id"]}
+            assert {row["id"] for row in catalog}=={new_room["id"],revision["file"]["id"],scanned["id"]}
             assert check(client.get(base+"/files/project/"+fresh,headers=headers,params={"limit":1,"offset":1})).json()
             assert client.post(base+"/files/import-dxf",headers=other,data={"project_id":fresh},
                 files={"upload":("foreign.dxf",drawing(),"application/dxf")}).status_code in (403,404)
