@@ -482,6 +482,18 @@ def main():
         assert layers["engineering_accuracy_verified"] is False
         assert client.get(base+"/reviews/files/"+new_room["id"]+"/layers",headers=other).status_code in (403,404)
         note("CAD layer viewer","Actual private saved geometry inspected with real layers, units, and cross-account denial")
+        wall=next(s for layer in layers["layers"] if layer["name"]=="WALLS" for s in layer["shapes"])
+        edit_path=base+"/reviews/files/"+new_room["id"]+"/entity-edit"
+        operation={"source_sha256":layers["source_sha256"],"operation":{"action":"copy","handle":wall["handle"],"dx":0.3,"dy":0.2}}
+        assert client.post(edit_path+"/preview",headers=other,json=operation).status_code in (403,404)
+        candidate=check(client.post(edit_path+"/preview",headers=headers,json=operation)).json()
+        assert candidate["requires_confirmation"] and candidate["drawing"]["entity_count"]==layers["entity_count"]+1
+        check(client.post(edit_path,headers=headers,json={**operation,"expected_edit_sha256":"0"*64}),409)
+        revision=check(client.post(edit_path,headers=headers,json={**operation,"expected_edit_sha256":candidate["edit_sha256"]}),201).json()
+        assert revision["file"]["version"]==2 and revision["geometry"]["parent_file_id"]==new_room["id"]
+        assert check(client.get(base+"/reviews/files/"+new_room["id"]+"/layers",headers=headers)).json()["source_sha256"]==layers["source_sha256"]
+        note("Entity edit","Native copy preview and actual private immutable DXF revision, wrong hash and cross-account denied")
+
 
         catalog=check(client.get(base+"/files/project/"+fresh,headers=headers)).json()
         assert [row["id"] for row in catalog]==[new_room["id"]]
