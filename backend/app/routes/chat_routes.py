@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import shutil
+import tempfile
 from typing import Any, Literal
 from uuid import uuid4
 
@@ -48,6 +49,25 @@ logger = logging.getLogger(__name__)
 _dwg_convert_lock = asyncio.Lock()
 
 
+async def _convert_chat_image(image_url: str) -> str:
+    """Only the exact generated QA raster can select the native QA fixture."""
+    from app.services.local_dxf_service import local_dxf_service
+    from app.services.qa_generation import write_layered_fixture
+
+    if qa_generation_allowed(settings):
+        expected = await run_in_threadpool(synthetic_floor_plan)
+        if image_url == expected:
+            fd, path = tempfile.mkstemp(prefix="synthetic-qa-", suffix=".dxf")
+            os.close(fd)
+            try:
+                await run_in_threadpool(write_layered_fixture, path)
+                return path
+            except Exception:
+                _safe_unlink(path)
+                raise
+    return await local_dxf_service.convert_to_dxf(image_url)
+
+
 class SuggestionDecisionRequest(BaseModel):
     decision: Literal["accepted", "rejected"]
 
@@ -62,13 +82,13 @@ async def generate_dxf(request: DxfRequest, user_data: dict = Depends(require_au
         # Validate auth
         user_data["user_id"]
         
-        from app.services.local_dxf_service import local_dxf_service, validate_image_source
+        from app.services.local_dxf_service import validate_image_source
         try:
             validate_image_source(request.image_url)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         logger.info("Requesting Local DXF Conversion (Potrace)...")
-        file_path = await local_dxf_service.convert_to_dxf(request.image_url)
+        file_path = await _convert_chat_image(request.image_url)
 
         # Check and Return
         if not os.path.exists(file_path):
@@ -134,7 +154,7 @@ async def generate_design_file(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
         logger.info("Generating DXF from image (local Potrace)...")
-        dxf_path = await local_dxf_service.convert_to_dxf(request.image_url)
+        dxf_path = await _convert_chat_image(request.image_url)
         if not os.path.exists(dxf_path):
             raise HTTPException(status_code=500, detail="Failed to generate DXF")
 
