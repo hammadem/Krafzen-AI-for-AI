@@ -44,6 +44,9 @@ describe("Actual DXF export form", () => {
         await waitFor(() => expect(button).toBeEnabled());
         expect(screen.getByLabelText("Export source drawing")).toHaveValue("verified-file-1");
         expect(screen.queryByLabelText("Export source job")).not.toBeInTheDocument();
+        fireEvent.change(screen.getByLabelText("Export source project"),{target:{value:"project-1"}});
+        expect(screen.getByLabelText("Export source drawing")).toHaveValue("verified-file-1");
+        expect(button).toBeEnabled();
         fireEvent.click(button);
         await waitFor(() => expect(createExport).toHaveBeenCalledTimes(1));
         expect(createExport).toHaveBeenCalledWith(
