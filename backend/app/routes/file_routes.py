@@ -50,7 +50,8 @@ async def import_dxf_route(
 ):
     """Accept a DXF into a verified project/job after mandatory scanning."""
     try:
-        job_id = await resolve_project_source(user, project_id=project_id, job_id=job_id)
+        if project_id or not job_id:
+            job_id = await resolve_project_source(user, project_id=project_id, job_id=job_id)
         record = await import_dxf_for_job(job_id=job_id, upload=upload, user=user)
         await create_notification(
             user_id=user["user_id"], notification_type="import_completed",
@@ -65,7 +66,8 @@ async def import_dxf_route(
 @router.post("/import-dwg", response_model=FileResponse, status_code=201)
 async def import_dwg_route(job_id: str | None = Form(None), project_id: str | None = Form(None), upload: UploadFile = File(...), user=Depends(require_auth)):
     try:
-        job_id = await resolve_project_source(user, project_id=project_id, job_id=job_id)
+        if project_id or not job_id:
+            job_id = await resolve_project_source(user, project_id=project_id, job_id=job_id)
         record = await import_dwg_for_job(job_id=job_id, upload=upload, user=user)
         await create_notification(user_id=user["user_id"], notification_type="import_completed",
             message="DWG converted and validated as DXF: " + record["name"],
@@ -83,7 +85,8 @@ async def import_ifc_route(
 ):
     """Import scanned and parsed IFC models with stored BIM metadata."""
     try:
-        job_id = await resolve_project_source(user, project_id=project_id, job_id=job_id)
+        if project_id or not job_id:
+            job_id = await resolve_project_source(user, project_id=project_id, job_id=job_id)
         record = await import_ifc_for_job(job_id=job_id, upload=upload, user=user)
         await create_notification(
             user_id=user["user_id"], notification_type="import_completed",
@@ -101,7 +104,8 @@ async def import_revit_bridge_route(job_id: str | None = Form(None), project_id:
     try:
         if not confirmed:
             raise HTTPException(status_code=422, detail="Confirm the RVT and IFC source relationship")
-        job_id = await resolve_project_source(user, project_id=project_id, job_id=job_id)
+        if project_id or not job_id:
+            job_id = await resolve_project_source(user, project_id=project_id, job_id=job_id)
         record = await import_revit_bridge_for_job(job_id=job_id,source=source,upload=upload,user=user)
         await create_notification(user_id=user["user_id"],notification_type="import_completed",
             message="Revit-exported IFC imported: "+record["name"],project_id=record["project_id"],
@@ -120,7 +124,8 @@ async def import_document_route(
 ):
     """Import an authenticated, scanned and parsed project document."""
     try:
-        job_id = await resolve_project_source(user, project_id=project_id, job_id=job_id)
+        if project_id or not job_id:
+            job_id = await resolve_project_source(user, project_id=project_id, job_id=job_id)
         record = await import_document_for_job(job_id=job_id, upload=upload, user=user)
         await create_notification(
             user_id=user["user_id"], notification_type="import_completed",
