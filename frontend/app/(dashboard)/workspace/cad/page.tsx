@@ -294,8 +294,8 @@ export default function RoomCadPage() {
                         </Link>
                     </section>
                 )}
-                {projectId && <DrawingLayerViewer key={(user?.userId||"")+":"+projectId+":"+catalogRevision} projectId={projectId} preferredFileId={saved?.fileId}/>}
-                {projectId && <RoomCommandPanel key={(user?.userId || "")+":"+projectId+":"+catalogRevision} user={user} projectId={projectId}/>}
+                {projectId && <DrawingLayerViewer key={"viewer:"+(user?.userId||"")+":"+projectId+":"+catalogRevision} projectId={projectId} preferredFileId={saved?.fileId}/>}
+                {projectId && <RoomCommandPanel key={"command:"+(user?.userId || "")+":"+projectId+":"+catalogRevision} user={user} projectId={projectId}/>}
             </div>
         </main>
     );
