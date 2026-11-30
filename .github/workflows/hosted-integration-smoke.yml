@@ -50,6 +50,12 @@ jobs:
                   print("HOSTED FAIL: "+label,flush=True)
           verify(health.status_code==200 and health.json().get("status")=="healthy","backend database liveness")
           ready=get("/health/ready")
+          # Render may still be replacing the staging service. Read-only,
+          # bounded check for the newly deployed schema contract.
+          for _ in range(24):
+              if "room_template_schema" in ready.json().get("dependencies",{}): break
+              time.sleep(10)
+              ready=get("/health/ready")
           dependencies=ready.json().get("dependencies",{})
           print("READINESS",ready.status_code,json.dumps(dependencies,sort_keys=True),flush=True)
           verify(ready.status_code in (200,503),"readiness HTTP contract")
@@ -63,6 +69,10 @@ jobs:
           verify(get("/openapi.json").status_code==200,"OpenAPI documentation")
           verify(get("/api/v1/projects/").status_code==401,"unauthenticated project API denial")
           verify(get("/api/v1/exports/").status_code==401,"unauthenticated export API denial")
+          for key in ("room_template_schema","profile_avatar_schema"):
+              verify(dependencies.get(key)=="ready",key+" hosted")
+          verify(get("/api/v1/templates").status_code==401,"private template API anonymous denial")
+          verify(get("/api/v1/users/avatar").status_code==401,"private avatar API anonymous denial")
           p=requests.options(API+"/api/v1/projects/",headers={"Origin":WEB,"Access-Control-Request-Method":"GET","Access-Control-Request-Headers":"authorization,content-type,apikey"},timeout=30)
           verify(p.headers.get("Access-Control-Allow-Origin")==WEB,"CORS exact frontend origin")
           verify({"authorization","content-type","apikey"} <= {s.strip().lower() for s in p.headers.get("Access-Control-Allow-Headers","").split(",")},"CORS required API headers")
