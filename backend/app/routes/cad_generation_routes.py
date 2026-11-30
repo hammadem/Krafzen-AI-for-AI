@@ -11,6 +11,7 @@ from app.db.queries.file_queries import create_file, get_file
 from app.routes.asbuilt_routes import _read_dxf
 from app.services.cad_command_service import propose_room_edit
 from app.db.queries.project_queries import get_project
+from app.db.queries.job_queries import get_job
 from app.middlewares.auth import require_auth
 from app.services.project_source_service import resolve_project_source
 from app.core.config import settings
@@ -93,6 +94,11 @@ async def create_parametric_room_drawing(
 
 async def _persist_room(payload: RoomRequest, user: dict, source: dict | None = None):
     project_id = str(payload.project_id)
+    job_id = str(payload.job_id) if payload.job_id else None
+    if job_id:
+        job = await get_job(job_id, user)
+        if not job or str(job.get("project_id") or "") != project_id:
+            raise HTTPException(status_code=404, detail="Project source not found")
     project = await get_project(project_id, user)
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
@@ -118,7 +124,8 @@ async def _persist_room(payload: RoomRequest, user: dict, source: dict | None = 
 
     if len(raw) > 25 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="Generated DXF exceeds file limit")
-    job_id = await resolve_project_source(user, project_id=project_id, job_id=payload.job_id)
+    if not job_id:
+        job_id = await resolve_project_source(user, project_id=project_id)
     user_id = str(user["user_id"])
     filename = f"room_{uuid4().hex}.dxf"
     path = f"{user_id}/{project_id}/generated/{job_id}/{filename}"
