@@ -20,7 +20,7 @@ export default function PrivateAvatar(){
   finally{if(current.current===id)setBusy(false);}
  }
  return <section className="mb-6 space-y-3 border border-white/10 rounded-lg p-4">
-  <div className="flex items-center gap-4"><Avatar className="w-16 h-16"><AvatarImage src={user?.avatar_url}/><AvatarFallback>{user?.firstname?.[0]||"?"}</AvatarFallback></Avatar><p className="text-sm">Private profile avatar. Generate initials or upload a scanned photo (PNG, JPEG or WebP, up to 2 MiB).</p></div>
+  <div className="flex items-center gap-4"><Avatar className="w-16 h-16"><AvatarImage src={user?.avatar_url||undefined}/><AvatarFallback>{user?.firstname?.[0]||"?"}</AvatarFallback></Avatar><p className="text-sm">Private profile avatar. Generate initials or upload a scanned photo (PNG, JPEG or WebP, up to 2 MiB).</p></div>
   <div className="flex flex-wrap gap-3 items-end">
    <label>Initials<input aria-label="Avatar initials" maxLength={3} value={initials} onChange={e=>setInitials(e.target.value)} className="block w-20 p-2 rounded bg-zinc-800"/></label>
    <label>Color<select aria-label="Avatar color" value={color} onChange={e=>setColor(e.target.value)} className="block p-2 rounded bg-zinc-800">{["teal","blue","violet","slate"].map(c=><option key={c}>{c}</option>)}</select></label>
