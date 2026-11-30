@@ -15,7 +15,7 @@ from app.db.queries.job_queries import get_job
 from app.middlewares.auth import require_auth
 from app.services.project_source_service import resolve_project_source
 from app.core.config import settings
-from app.services.room_interpretation import parse_explicit_room, interpret_with_gemini
+from app.services.room_interpretation import parse_explicit_room, interpret_with_gemini, UnsupportedRoomSyntax
 from app.services.activity_service import record_audit_event
 from app.services.parametric_cad_service import build_room_dxf
 from app.utils.storage_service import storage_service
@@ -43,7 +43,7 @@ class RoomRequest(BaseModel):
 class RoomInterpretRequest(BaseModel):
     project_id: UUID
     command: str = Field(min_length=1, max_length=2000)
-    mode: Literal["local", "gemini"] = "local"
+    mode: Literal["local", "gemini", "auto"] = "local"
 
 
 @router.post("/rooms/interpret")
@@ -56,30 +56,37 @@ async def interpret_room(payload: RoomInterpretRequest, user: dict = Depends(req
         raise HTTPException(status_code=409, detail="Restore the project before interpreting a room")
     if project.get("workspace_id"):
         raise HTTPException(status_code=503, detail="Organization CAD requires verified regional processing")
+    chosen_mode=payload.mode
     try:
-        if payload.mode == "local":
-            spec, geometry = await run_in_threadpool(parse_explicit_room, payload.command)
-        else:
+        if payload.mode=="auto":
+            try:
+                spec,geometry=await run_in_threadpool(parse_explicit_room,payload.command)
+                chosen_mode="local"
+            except UnsupportedRoomSyntax:
+                if (not settings.GEMINI_AUTO_ROOM_INTERPRETATION or settings.QA_SYNTHETIC_GENERATION
+                    or not settings.GEMINI_ALLOW_PAID_ROOM_INTERPRETATION or not settings.GEMINI_API_KEY):
+                    raise
+                chosen_mode="gemini"
+        if payload.mode=="local":
+            spec,geometry=await run_in_threadpool(parse_explicit_room,payload.command)
+        elif chosen_mode=="gemini":
             if settings.QA_SYNTHETIC_GENERATION:
                 raise HTTPException(status_code=503, detail="Paid room interpretation is unavailable in synthetic QA mode")
             if not settings.GEMINI_ALLOW_PAID_ROOM_INTERPRETATION or not settings.GEMINI_API_KEY:
                 raise HTTPException(status_code=503, detail="Paid Gemini text interpretation is not enabled")
-            # Reserve one package request atomically before a potentially billable
-            # external attempt; concurrent requests cannot overspend the quota.
-            # This mode is disabled by default and has no automatic retry.
             from app.services.subscription_service import subscription_service
             try:
                 await subscription_service.deduct_request(user["user_id"])
             except ValueError as exc:
                 raise HTTPException(status_code=402, detail="Insufficient package requests for paid interpretation") from exc
-            spec, geometry = await interpret_with_gemini(payload.command, settings)
+            spec,geometry=await interpret_with_gemini(payload.command,settings)
     except ValueError as exc:
         # Pydantic validation errors can contain input; do not echo provider payloads.
         raise HTTPException(status_code=422, detail="Unsupported or incomplete room specification. Review explicit dimensions and openings.") from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail="Room interpretation provider unavailable") from exc
-    return {"spec": spec, "geometry": geometry, "mode": payload.mode,
-            "requires_confirmation": True, "prompt_fidelity_verified": payload.mode == "local",
+    return {"spec": spec, "geometry": geometry, "mode": chosen_mode,
+            "requires_confirmation": True, "prompt_fidelity_verified": chosen_mode == "local",
             "engineering_accuracy_verified": False}
 
 
