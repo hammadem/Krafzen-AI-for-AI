@@ -30,6 +30,7 @@ def extract_ifc_mesh(path: str) -> dict:
     products = [
         item for item in model.by_type("IfcProduct")
         if getattr(item, "Representation", None)
+        and not item.is_a("IfcFeatureElementSubtraction")
     ]
     if not products:
         raise ValueError("No products with geometry representations in this model")
