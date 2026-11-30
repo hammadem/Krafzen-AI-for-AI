@@ -17,6 +17,7 @@ from app.db.queries.file_queries import (
     update_file,
 )
 from app.middlewares.auth import require_auth
+from app.services.project_source_service import resolve_project_source
 from app.models.file_model import FileCreate, FileResponse, FileUpdate
 from app.services.import_service import import_document_for_job, import_dwg_for_job, import_dxf_for_job, import_ifc_for_job, import_revit_bridge_for_job
 from app.services.notification_service import create_notification
@@ -43,12 +44,13 @@ async def create_file_route(
 
 @router.post("/import-dxf", response_model=FileResponse, status_code=201)
 async def import_dxf_route(
-    job_id: str = Form(...),
+    job_id: str | None = Form(None), project_id: str | None = Form(None),
     upload: UploadFile = File(...),
     user=Depends(require_auth),
 ):
     """Accept a DXF into a verified project/job after mandatory scanning."""
     try:
+        job_id = await resolve_project_source(user, project_id=project_id, job_id=job_id)
         record = await import_dxf_for_job(job_id=job_id, upload=upload, user=user)
         await create_notification(
             user_id=user["user_id"], notification_type="import_completed",
@@ -61,8 +63,9 @@ async def import_dxf_route(
 
 
 @router.post("/import-dwg", response_model=FileResponse, status_code=201)
-async def import_dwg_route(job_id: str = Form(...), upload: UploadFile = File(...), user=Depends(require_auth)):
+async def import_dwg_route(job_id: str | None = Form(None), project_id: str | None = Form(None), upload: UploadFile = File(...), user=Depends(require_auth)):
     try:
+        job_id = await resolve_project_source(user, project_id=project_id, job_id=job_id)
         record = await import_dwg_for_job(job_id=job_id, upload=upload, user=user)
         await create_notification(user_id=user["user_id"], notification_type="import_completed",
             message="DWG converted and validated as DXF: " + record["name"],
@@ -74,12 +77,13 @@ async def import_dwg_route(job_id: str = Form(...), upload: UploadFile = File(..
 
 @router.post("/import-ifc", response_model=FileResponse, status_code=201)
 async def import_ifc_route(
-    job_id: str = Form(...),
+    job_id: str | None = Form(None), project_id: str | None = Form(None),
     upload: UploadFile = File(...),
     user=Depends(require_auth),
 ):
     """Import scanned and parsed IFC models with stored BIM metadata."""
     try:
+        job_id = await resolve_project_source(user, project_id=project_id, job_id=job_id)
         record = await import_ifc_for_job(job_id=job_id, upload=upload, user=user)
         await create_notification(
             user_id=user["user_id"], notification_type="import_completed",
@@ -92,11 +96,12 @@ async def import_ifc_route(
 
 
 @router.post("/import-revit-bridge", response_model=FileResponse, status_code=201)
-async def import_revit_bridge_route(job_id: str = Form(...), source: UploadFile = File(...),
+async def import_revit_bridge_route(job_id: str | None = Form(None), project_id: str | None = Form(None), source: UploadFile = File(...),
     upload: UploadFile = File(...), confirmed: bool = Form(...), user=Depends(require_auth)):
     try:
         if not confirmed:
             raise HTTPException(status_code=422, detail="Confirm the RVT and IFC source relationship")
+        job_id = await resolve_project_source(user, project_id=project_id, job_id=job_id)
         record = await import_revit_bridge_for_job(job_id=job_id,source=source,upload=upload,user=user)
         await create_notification(user_id=user["user_id"],notification_type="import_completed",
             message="Revit-exported IFC imported: "+record["name"],project_id=record["project_id"],
@@ -109,12 +114,13 @@ async def import_revit_bridge_route(job_id: str = Form(...), source: UploadFile 
 
 @router.post("/import-document", response_model=FileResponse, status_code=201)
 async def import_document_route(
-    job_id: str = Form(...),
+    job_id: str | None = Form(None), project_id: str | None = Form(None),
     upload: UploadFile = File(...),
     user=Depends(require_auth),
 ):
     """Import an authenticated, scanned and parsed project document."""
     try:
+        job_id = await resolve_project_source(user, project_id=project_id, job_id=job_id)
         record = await import_document_for_job(job_id=job_id, upload=upload, user=user)
         await create_notification(
             user_id=user["user_id"], notification_type="import_completed",
