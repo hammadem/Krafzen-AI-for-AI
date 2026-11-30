@@ -157,8 +157,12 @@ def main():
             artifact = check(client.post(base+"/chat/design-file", headers=headers,
                 json={"image_url":uri,"file_type":"dxf"}))
             parsed = ezdxf.read(io.StringIO(artifact.content.decode("utf-8",errors="replace")))
-            assert len(parsed.modelspace()) > 0
-            note("Synthetic QA","Credential-free chat fixture persisted and reopened; actual local raster-to-DXF parsed; cross-account denial; no live AI or compliance claim")
+            from app.services.qa_generation import QA_LAYERS
+            assert parsed.units == 6
+            assert set(QA_LAYERS).issubset({e.dxf.layer for e in parsed.modelspace()})
+            assert len(parsed.modelspace().query("DIMENSION")) == 2
+            assert not parsed.audit().errors
+            note("Synthetic QA","Credential-free chat fixture persisted and reopened; native layered DXF with metre units and dimensions parsed; cross-account denial; no live AI or compliance claim")
         finally:
             settings.QA_SYNTHETIC_GENERATION = original_qa
 
