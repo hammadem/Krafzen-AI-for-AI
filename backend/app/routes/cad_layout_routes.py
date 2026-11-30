@@ -6,7 +6,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
-from app.db.queries.file_queries import create_file
+from app.db.queries.file_queries import create_file, get_file
+from app.routes.asbuilt_routes import _read_dxf
 from app.db.queries.project_queries import get_project
 from app.middlewares.auth import require_auth
 from app.services.project_source_service import resolve_project_source
@@ -25,6 +26,8 @@ class PreviewLayout(BaseModel):
 class CreateLayout(PreviewLayout):
     job_id: UUID | None = None
     expected_spec_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    parent_file_id: UUID | None = None
+    expected_parent_sha256: str | None = Field(default=None,pattern=r"^[0-9a-f]{64}$")
 
 
 async def _project(project_id, user):
@@ -47,6 +50,28 @@ async def _build(spec):
         raise HTTPException(status_code=503,detail="Native CAD layout could not be generated") from exc
 
 
+async def _layout_source(file_id, user):
+    source = await get_file(str(file_id), user)
+    if not source or source.get("archived_at"):
+        raise HTTPException(status_code=404,detail="Active layout not found")
+    await _project(source["project_id"],user)
+    meta=source.get("import_metadata")
+    if not isinstance(meta,dict) or meta.get("generation_method")!="parametric_layout_v1":
+        raise HTTPException(status_code=422,detail="Select a native parametric layout")
+    raw=await _read_dxf(str(file_id),str(source["project_id"]),user)
+    if hashlib.sha256(raw).hexdigest()!=meta.get("source_sha256"):
+        raise HTTPException(status_code=409,detail="Layout source integrity mismatch")
+    return source,meta
+
+
+@router.get("/{file_id}/spec")
+async def load_layout(file_id: UUID,user:dict=Depends(require_auth)):
+    source,meta=await _layout_source(file_id,user)
+    return {"file_id":str(file_id),"project_id":str(source["project_id"]),
+            "version":int(source.get("version") or 1),"source_sha256":meta["source_sha256"],
+            "spec":meta["spec"]}
+
+
 @router.post("/preview")
 async def preview_layout(payload: PreviewLayout,user:dict=Depends(require_auth)):
     await _project(payload.project_id,user)
@@ -61,6 +86,17 @@ async def create_layout(payload: CreateLayout,user:dict=Depends(require_auth)):
     raw,geometry=await _build(payload.spec)
     if geometry["spec_sha256"]!=payload.expected_spec_sha256:
         raise HTTPException(status_code=409,detail="Specification changed; preview again before saving")
+    parent=None
+    if payload.parent_file_id:
+        parent,meta=await _layout_source(payload.parent_file_id,user)
+        if str(parent["project_id"])!=project_id:
+            raise HTTPException(status_code=404,detail="Layout is not in destination project")
+        if not payload.expected_parent_sha256 or payload.expected_parent_sha256!=meta["source_sha256"]:
+            raise HTTPException(status_code=409,detail="Reload the original layout before saving a revision")
+        geometry["parent_file_id"]=str(parent["id"])
+        geometry["parent_source_sha256"]=meta["source_sha256"]
+    elif payload.expected_parent_sha256:
+        raise HTTPException(status_code=422,detail="Missing source layout")
     if len(raw)>25*1024*1024:
         raise HTTPException(status_code=413,detail="Generated DXF exceeds file limit")
     job_id=await resolve_project_source(user,project_id=project_id,job_id=payload.job_id)
@@ -78,7 +114,7 @@ async def create_layout(payload: CreateLayout,user:dict=Depends(require_auth)):
     try:
         record=await create_file({"job_id":job_id,"project_id":project_id,"bucket":bucket,"path":path,
             "file_type":"dxf","mime_type":"application/dxf","size_bytes":len(raw),
-            "name":payload.spec.name.strip()+".dxf","import_metadata":geometry,"version":1},user)
+            "name":payload.spec.name.strip()+".dxf","import_metadata":geometry,"version":int(parent.get("version") or 1)+1 if parent else 1},user)
         if not record or record.get("error") or not record.get("id"):
             raise RuntimeError("Missing file metadata")
     except Exception as exc:
