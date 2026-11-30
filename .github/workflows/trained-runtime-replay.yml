@@ -3,7 +3,7 @@ on:
   push:
     branches: ["fix/model-runtime-replay-20261130"]
   pull_request:
-    branches: ["fix/integration-p0-20261117"]
+    branches: ["fix/integration-p0-20261117", "exp/model-quality-gates-v3-20261130"]
     paths: ["backend/app/data/aec_intent*", "backend/app/data/cad_symbol*", "backend/app/services/aec_intent_model.py", "backend/scripts/train_aec_intent.py", "backend/scripts/train_cad_symbols.mjs", "frontend/lib/models/**", ".github/workflows/trained-runtime-replay.yml"]
   workflow_dispatch:
 permissions:
