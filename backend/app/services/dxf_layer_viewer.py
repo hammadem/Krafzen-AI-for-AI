@@ -102,6 +102,8 @@ def inspect_drawing(raw: bytes):
         layer=layers[name]
         layer["counts"][e.dxftype()]+=1
         if render(e,layer):
+            layer["shapes"][-1]["handle"]=str(e.dxf.handle)
+            layer["shapes"][-1]["entity_type"]=e.dxftype()
             layer["visible_count"]+=1
         else:
             layer["omitted_count"]+=1
