@@ -435,6 +435,33 @@ def main():
         assert doc.header["$INSUNITS"] == 6
         assert len(doc.modelspace().query("DIMENSION")) >= 2
         note("A","Downloaded private DXF parses with real dimension entities and metre units")
+        layout_spec={"name":"Native layout QA","rooms":[
+            {"room_name":"Office","x_m":0,"y_m":0,"exterior_width_m":5,"exterior_length_m":4,"wall_thickness_m":.2,
+             "openings":[{"kind":"door","side":"east","offset_m":1,"clear_width_m":.9},{"kind":"window","side":"north","offset_m":2,"clear_width_m":1.2}]},
+            {"room_name":"Meeting","x_m":5,"y_m":0,"exterior_width_m":4,"exterior_length_m":4,"wall_thickness_m":.2,
+             "openings":[{"kind":"door","side":"west","offset_m":1,"clear_width_m":.9}]}
+        ]}
+        layout_path=base+"/cad/layouts"
+        layout_request={"project_id":p,"spec":layout_spec}
+        check(client.post(layout_path+"/preview",json=layout_request),401)
+        assert client.post(layout_path+"/preview",headers=other,json=layout_request).status_code in (403,404)
+        layout=check(client.post(layout_path+"/preview",headers=headers,json=layout_request)).json()
+        assert layout["requires_confirmation"] and layout["geometry"]["room_count"]==2
+        assert layout["geometry"]["adjacencies"][0]["paired_door_count"]==1
+        create_layout={**layout_request,"job_id":j,"expected_spec_sha256":layout["geometry"]["spec_sha256"]}
+        check(client.post(layout_path,headers=headers,json={**create_layout,"expected_spec_sha256":"0"*64}),409)
+        saved_layout=check(client.post(layout_path,headers=headers,json=create_layout),201).json()
+        layout_id=saved_layout["file"]["id"]
+        assert client.get(base+"/files/"+layout_id,headers=other).status_code in (403,404)
+        layout_url=check(client.get(base+"/files/"+layout_id+"/signed-url",headers=headers)).json()["signed_url"]
+        assert urlsplit(layout_url).hostname in {"127.0.0.1","localhost"}
+        layout_bytes=requests.get(layout_url,timeout=20)
+        assert layout_bytes.status_code==200
+        layout_doc=ezdxf.read(io.StringIO(layout_bytes.content.decode("utf-8")))
+        assert layout_doc.units==6 and len(layout_doc.modelspace().query("DIMENSION"))==4
+        assert not layout_doc.audit().errors
+        note("Native layout","Actual two-room shared-door geometry, explicit confirmation, private persisted CAD artifact and tenant denial")
+
         edit_path=base+"/cad/rooms/"+fid
         command={"command":"set width to 6000 mm"}
         proposed=check(client.post(edit_path+"/edit-preview",headers=headers,json=command)).json()
