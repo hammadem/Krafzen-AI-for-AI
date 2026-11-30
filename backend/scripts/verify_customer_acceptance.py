@@ -411,7 +411,16 @@ def main():
         check(client.post(command_path,json=command),401)
         assert client.post(command_path,headers=other,json=command).status_code in (403,404)
         check(client.post(command_path,headers=headers,json={**command,"command":"room without explicit units"}),422)
+        from app.core.config import settings
+        with psycopg2.connect(dsn) as con, con.cursor() as cur:
+            cur.execute("SELECT plan_requests_remaining FROM public.user_subscriptions WHERE user_id=%s",(uid,))
+            before_interpret=cur.fetchone()[0]
+        assert not settings.GEMINI_ALLOW_PAID_ROOM_INTERPRETATION
+        check(client.post(command_path,headers=headers,json={**command,"mode":"gemini"}),503)
         candidate=check(client.post(command_path,headers=headers,json=command)).json()
+        with psycopg2.connect(dsn) as con, con.cursor() as cur:
+            cur.execute("SELECT plan_requests_remaining FROM public.user_subscriptions WHERE user_id=%s",(uid,))
+            assert cur.fetchone()[0]==before_interpret
         assert candidate["mode"]=="local" and candidate["requires_confirmation"] is True
         assert candidate["engineering_accuracy_verified"] is False
         assert candidate["spec"]["exterior_width_m"]==5 and len(candidate["spec"]["openings"])==2
