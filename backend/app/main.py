@@ -32,6 +32,7 @@ from app.routes import (
     invite_routes,
     job_routes,
     notification_routes,
+    personal_asset_routes,
     payment_routes,
     project_routes,
     region_routes,
@@ -238,6 +239,7 @@ app.include_router(workspace_routes.router, prefix="/api/v1", tags=["Workspaces"
 app.include_router(assignment_routes.router, prefix="/api/v1", tags=["Project assignments"], dependencies=paid_access)
 app.include_router(activity_routes.router, prefix="/api/v1", tags=["Activity"], dependencies=paid_access)
 app.include_router(notification_routes.router, prefix="/api/v1", tags=["Notifications"], dependencies=paid_access)
+app.include_router(personal_asset_routes.router, prefix="/api/v1", dependencies=paid_access)
 app.include_router(export_validation_routes.router, prefix="/api/v1", tags=["Export Validation"], dependencies=paid_access)
 app.include_router(invite_routes.router, prefix="/api/v1", tags=["Invites"], dependencies=paid_access)
 app.include_router(export_routes.router, prefix="/api/v1", tags=["Exports"], dependencies=paid_access)

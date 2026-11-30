@@ -1,17 +1,29 @@
+"use client";
+import {useEffect,useState} from "react";
 import Link from "next/link";
+import {useAuth} from "@/context/AuthContext";
+import {assetRequest,RoomTemplate,TemplateBody,Opening} from "@/lib/api/personalAssets";
 
+const blank=():TemplateBody=>({name:"",category:"residential",spec:{room_name:"",exterior_width_m:0,exterior_length_m:0,wall_thickness_m:0,openings:[]}});
 export default function Templates(){
-    return <div className="max-w-4xl mx-auto p-4 sm:p-8 text-white space-y-4">
-        <h1 className="text-2xl font-semibold">Templates</h1>
-        <section className="rounded-xl border border-white/10 p-6 space-y-3">
-            <h2 className="font-semibold">Template catalog unavailable</h2>
-            <p className="text-slate-400">The reusable project-template catalog is not configured. No sample projects or template downloads are presented as functional.</p>
-            <p>Start a new project, generate measured parametric CAD geometry, or import an existing drawing instead.</p>
-            <div className="flex flex-wrap gap-4 text-emerald-300 underline">
-                <Link href="/workspace">New project</Link>
-                <Link href="/workspace/cad">Open CAD Room</Link>
-                <Link href="/workspace/imports">Import drawings</Link>
-            </div>
-        </section>
-    </div>;
+ const {user}=useAuth();const token=user?.access_token;
+ const [rows,setRows]=useState<RoomTemplate[]>([]),[draft,setDraft]=useState<TemplateBody>(blank),[editing,setEditing]=useState<string|null>(null),[offset,setOffset]=useState(0),[more,setMore]=useState(false),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[error,setError]=useState(""),[notice,setNotice]=useState(""),[revision,setRevision]=useState(0);
+ useEffect(()=>{if(!token)return;let active=true;setLoading(true);setError("");assetRequest(token,"templates?offset="+offset).then(r=>r.json()).then(data=>{if(active){setRows(data.templates);setMore(data.has_more);}}).catch(e=>{if(active){setRows([]);setError(e.message);}}).finally(()=>{if(active)setLoading(false);});return()=>{active=false;};},[token,offset,revision]);
+ const reset=()=>{setDraft(blank());setEditing(null);};
+ const save=async(e:React.FormEvent)=>{e.preventDefault();if(!token||busy)return;setBusy(true);setNotice("");setError("");try{await assetRequest(token,editing?"templates/"+editing:"templates",editing?"PUT":"POST",draft);reset();setOffset(0);setRevision(x=>x+1);setNotice("Template saved.");}catch(e){setError(e instanceof Error?e.message:"Save failed");}finally{setBusy(false);}};
+ const remove=async(id:string)=>{if(!token||busy||!window.confirm("Delete this private template?"))return;setBusy(true);setError("");try{await assetRequest(token,"templates/"+id,"DELETE");if(editing===id)reset();setOffset(0);setRevision(x=>x+1);setNotice("Template deleted.");}catch(e){setError(e instanceof Error?e.message:"Delete failed");}finally{setBusy(false);}};
+ function opening(kind:"door"|"window",change:Partial<Opening>|null){setDraft(d=>{const previous=d.spec.openings.find(x=>x.kind===kind);return {...d,spec:{...d.spec,openings:[...d.spec.openings.filter(x=>x.kind!==kind),...(change?[{kind,side:"south",offset_m:0,clear_width_m:0,...previous,...change} as Opening]:[])]}};});}
+ const field="block w-full p-2 rounded bg-zinc-900 border border-white/20";
+ return <main className="max-w-5xl mx-auto p-4 sm:p-8 text-white space-y-6"><h1 className="text-2xl font-semibold">Templates</h1><p>Save private, reusable measured rectangular-room specifications. Templates contain dimensions in metres, not approved construction drawings.</p>
+ <form onSubmit={save} className="border border-white/10 rounded-xl p-4 space-y-3"><h2>{editing?"Edit room template":"Create room template"}</h2>
+ <div className="grid sm:grid-cols-2 gap-3"><label>Template name<input required maxLength={80} className={field} value={draft.name} onChange={e=>setDraft({...draft,name:e.target.value})}/></label>
+ <label>Category<select className={field} value={draft.category} onChange={e=>setDraft({...draft,category:e.target.value as TemplateBody["category"]})}>{["residential","commercial","industrial","other"].map(c=><option key={c}>{c}</option>)}</select></label>
+ <label>Room name<input required maxLength={80} className={field} value={draft.spec.room_name} onChange={e=>setDraft({...draft,spec:{...draft.spec,room_name:e.target.value}})}/></label>
+ {([["Exterior width (m)","exterior_width_m"],["Exterior length (m)","exterior_length_m"],["Wall thickness (m)","wall_thickness_m"]] as const).map(([label,key])=><label key={key}>{label}<input required type="number" min={key==="wall_thickness_m"?0.05:1} step="any" className={field} value={draft.spec[key]||""} onChange={e=>setDraft({...draft,spec:{...draft.spec,[key]:Number(e.target.value)}})}/></label>)}</div>
+ {(["door","window"] as const).map(kind=>{const item=draft.spec.openings.find(x=>x.kind===kind);return <fieldset key={kind} className="border border-white/10 p-3"><label><input type="checkbox" checked={!!item} onChange={e=>opening(kind,e.target.checked?{}:null)}/> Include {kind}</label>{item&&<div className="grid sm:grid-cols-3 gap-2"><label>{kind} wall<select className={field} value={item.side} onChange={e=>opening(kind,{side:e.target.value as Opening["side"]})}>{["north","south","east","west"].map(side=><option key={side}>{side}</option>)}</select></label><label>{kind} offset (m)<input required type="number" min=".01" step="any" className={field} value={item.offset_m||""} onChange={e=>opening(kind,{offset_m:Number(e.target.value)})}/></label><label>{kind} clear width (m)<input required type="number" min=".3" step="any" className={field} value={item.clear_width_m||""} onChange={e=>opening(kind,{clear_width_m:Number(e.target.value)})}/></label></div>}</fieldset>;})}
+ <button disabled={busy||!token} type="submit" className="bg-emerald-300 text-black rounded px-4 py-2 disabled:opacity-40">{busy?"Saving…":"Save template"}</button>{editing&&<button type="button" className="ml-3 underline" onClick={reset}>Cancel edit</button>}</form>
+ {error&&<p role="alert" className="text-red-300">{error}</p>}{notice&&<p role="status">{notice}</p>}
+ <h2>My saved templates</h2>{loading?<p role="status">Loading…</p>:rows.length===0?<p>No saved templates.</p>:rows.map(t=><article key={t.id} className="rounded border border-white/10 p-4 space-y-2"><h3 className="font-semibold">{t.name}</h3><p>{t.category} · {t.spec.exterior_width_m} × {t.spec.exterior_length_m} m</p><div className="flex flex-wrap gap-4"><Link className="underline text-emerald-300" href={"/workspace/cad?template="+encodeURIComponent(t.id)}>Use in CAD Room</Link><button disabled={busy} className="underline" onClick={()=>{setEditing(t.id);setDraft({name:t.name,category:t.category,spec:t.spec});}}>Edit {t.name}</button><button disabled={busy} className="underline text-red-300" onClick={()=>void remove(t.id)}>Delete {t.name}</button></div></article>)}
+ <div className="flex gap-4"><button className="underline disabled:opacity-40" disabled={offset===0||loading} onClick={()=>setOffset(o=>Math.max(0,o-50))}>Previous templates</button><button className="underline disabled:opacity-40" disabled={!more||loading} onClick={()=>setOffset(o=>o+50)}>Next templates</button></div>
+ </main>;
 }

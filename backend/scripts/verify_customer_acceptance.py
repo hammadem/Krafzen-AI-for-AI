@@ -144,6 +144,49 @@ def main():
             return check(client.post(base+"/files/import-"+kind,headers=headers,
                 data={"job_id":job},files={"upload":(filename,data,"application/octet-stream")}),201).json()["id"]
 
+        template={"name":"Private QA preset","category":"residential","spec":{"room_name":"Kitchen","exterior_width_m":5,"exterior_length_m":4,"wall_thickness_m":0.2,"openings":[{"kind":"door","side":"south","offset_m":1,"clear_width_m":0.9}]}}
+        check(client.get(base+"/templates"),401)
+        row=check(client.post(base+"/templates",headers=headers,json=template),201).json()
+        tid=row["id"]
+        assert check(client.get(base+"/templates",headers=headers)).json()["templates"][0]["id"]==tid
+        assert check(client.get(base+"/templates",headers=other)).json()["templates"]==[]
+        for method in ("get","put","delete"):
+            kwargs={"json":template} if method=="put" else {}
+            check(getattr(client,method)(base+"/templates/"+tid,headers=other,**kwargs),404)
+        check(client.post(base+"/templates",headers=headers,json=template),409)
+        invalid={**template,"spec":{**template["spec"],"wall_thickness_m":2}}
+        check(client.put(base+"/templates/"+tid,headers=headers,json=invalid),422)
+        template["spec"]["exterior_width_m"]=6
+        assert check(client.put(base+"/templates/"+tid,headers=headers,json=template)).json()["spec"]["exterior_width_m"]==6
+        check(client.delete(base+"/templates/"+tid,headers=headers))
+        check(client.get(base+"/templates/"+tid,headers=headers),404)
+        note("Templates","Private measured template CRUD, duplicate and invalid geometry rejection, cross-account isolation")
+        check(client.put(base+"/users/avatar/initials",headers=headers,json={"text":"QA","color":"blue"}))
+        avatar=check(client.get(base+"/users/avatar",headers=headers))
+        assert avatar.content.startswith(bytes.fromhex("89504e470d0a1a0a")) and avatar.headers["cache-control"]=="private, no-store"
+        check(client.get(base+"/users/avatar",headers=other),204)
+        check(client.put(base+"/users/avatar",headers={**headers,"Content-Type":"image/svg+xml"},content=b"<svg/>"),415)
+        check(client.put(base+"/users/avatar",headers={**headers,"Content-Type":"image/png"},content=b"x"*(2*1024*1024+1)),413)
+        if scanner_available():
+            from PIL import Image
+            from PIL.PngImagePlugin import PngInfo
+            photo=Image.new("RGB",(300,200),"blue")
+            info=PngInfo();info.add_text("private","strip this metadata")
+            buf=io.BytesIO();photo.save(buf,format="PNG",pnginfo=info)
+            check(client.put(base+"/users/avatar",headers={**headers,"Content-Type":"image/png"},content=buf.getvalue()))
+            actual=check(client.get(base+"/users/avatar",headers=headers))
+            with Image.open(io.BytesIO(actual.content)) as img:
+                assert img.size==(256,256) and img.mode=="RGB" and "private" not in img.info
+            check(client.put(base+"/users/avatar",headers={**headers,"Content-Type":"image/png"},content=b"not an image"),422)
+            check(client.get(base+"/users/avatar",headers=other),204)
+            assert check(client.get(base+"/users/avatar",headers=headers)).content==actual.content
+            note("Avatar","Actual scanned PNG photo normalization, metadata stripping, invalid input and owner isolation")
+        else:
+            check(client.put(base+"/users/avatar",headers={**headers,"Content-Type":"image/png"},content=b"not an image"),503)
+            note("Avatar","Photo upload fails closed without scanner","BLOCKED")
+        check(client.delete(base+"/users/avatar",headers=headers))
+        check(client.get(base+"/users/avatar",headers=headers),204)
+        note("Avatar","Generated private avatar saved and deleted; format and size constraints")
         p,j=project("Residential QA fixture")
         note("A","Create project and job")
         # Disposable local QA data only: exercise real PostgREST join and

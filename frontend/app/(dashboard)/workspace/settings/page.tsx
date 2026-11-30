@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import PrivateAvatar from "@/components/PrivateAvatar";
 
 export default function WorkspaceSettingsPage() {
     const { user } = useAuth();
@@ -61,10 +61,7 @@ export default function WorkspaceSettingsPage() {
         <Card className="bg-zinc-900/50 border-zinc-800 text-white">
             <CardHeader><CardTitle>Account Profile</CardTitle><CardDescription>Manage your personal information and sign-in credentials.</CardDescription></CardHeader>
             <CardContent>
-                <div className="flex items-center gap-4 mb-6">
-                    <Avatar className="w-16 h-16"><AvatarImage src={user.avatar_url||undefined}/><AvatarFallback>{first[0]||user.email?.[0]?.toUpperCase()||"?"}</AvatarFallback></Avatar>
-                    <p className="text-sm text-zinc-400">Custom avatar uploads are unavailable until private, authorized profile-image storage is configured.</p>
-                </div>
+                <PrivateAvatar/>
                 <form onSubmit={save} className="space-y-4">
                     <div className="grid gap-4 md:grid-cols-2">
                         <div><Label htmlFor="firstname">First Name</Label><Input id="firstname" value={first} maxLength={100} required onChange={e=>setFirst(e.target.value)}/></div>
