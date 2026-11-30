@@ -238,7 +238,7 @@ export default function ReviewsPage() {
                     <>
                         <section className="rounded-xl border border-white/10 p-5 space-y-3">
                             <label className="block text-sm">Project
-                                <select aria-label="Review project" value={projectId} onChange={(e) => {setProjectId(e.target.value);setFileId("");setDrawings([]);}}
+                                <select aria-label="Review project" value={projectId} onChange={(e) => {if(e.target.value===projectId)return;setProjectId(e.target.value);setFileId("");setDrawings([]);}}
                                     className="mt-2 w-full rounded-lg border border-white/20 bg-slate-900 p-2">
                                     <option value="">{projects.length?"Choose a project":"No projects"}</option>
                                     {projects.map((p) => <option key={p.id} value={p.id}>{p.title || p.input_text || "Untitled project"}</option>)}
