@@ -1,0 +1,40 @@
+name: AEC language model numeric extraction quality gates
+on:
+  push:
+    branches: ['exp/model-quality-gates-v3-20261130']
+    paths: ['backend/scripts/finetune_aec_llm_v3.py','.github/workflows/aec-quality-gates-v3.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: aec-llm-v3-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  language:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      HF_HUB_DISABLE_TELEMETRY: '1'
+      TOKENIZERS_PARALLELISM: 'false'
+      OMP_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install bounded CPU dependencies
+        run: |
+          pip install --index-url https://download.pytorch.org/whl/cpu torch==2.6.0
+          pip install transformers==4.51.3 peft==0.15.2 accelerate==1.6.0 ifcopenshell==0.9.0.post1 requests==2.34.2 huggingface-hub==0.36.2
+      - name: Fetch independent project archive
+        run: curl --fail --location --proto '=https' --connect-timeout 30 --max-time 800 --retry 1 --max-filesize 300000000 -o /tmp/gni-external.zip 'https://zenodo.org/records/19722012/files/2026_BIMprojects.zip?download=1'
+      - name: Train and freeze checkpoint before external evaluation
+        run: python backend/scripts/finetune_aec_llm_v3.py --external /tmp/gni-external.zip --output-dir /tmp/aec-v3 --steps 384
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: aec-llm-v3-evidence
+          path: /tmp/aec-v3/
+          retention-days: 7
+      - name: Enforce declared quality gates
+        run: python -c 'import json; r=json.load(open("/tmp/aec-v3/evaluation.json")); assert r["eligible_for_review"],r["gates"]'
