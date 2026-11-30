@@ -131,9 +131,9 @@ function LayoutWorkspace(){
             }else if(action==="save"){
                 if(!preview)throw Error("Preview the current layout first");
                 const result=await assetRequest(user.access_token,"cad/layouts","POST",{project_id:project,spec:preview.spec,expected_spec_sha256:preview.spec_sha256,...(parent?{parent_file_id:parent.file_id,expected_parent_sha256:parent.source_sha256}:{})});
-                const data=await result.json() as {file?:{id:string};geometry?:Geometry&{source_sha256?:string}};
+                const data=await result.json() as {file?:Source;geometry?:Geometry&{source_sha256?:string}};
                 if(!data.file?.id||data.geometry?.spec_sha256!==preview.spec_sha256)throw Error("Server did not confirm the saved layout");
-                setFile(data.file.id);setSourceHash(data.geometry.source_sha256||"");setDownload("");
+                setFile(data.file.id);setSources(old=>[data.file!,...old.filter(f=>f.id!==data.file!.id)]);setChosen(data.file.id);setSourceHash(data.geometry.source_sha256||"");setDownload("");
             }else{
                 if(!file)throw Error("No saved file");
                 const result=await getFileSignedUrl(user,file);
