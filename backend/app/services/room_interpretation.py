@@ -92,8 +92,8 @@ def verify_grounded_candidate(command, data):
     spec,geometry=validate_candidate(candidate.spec.model_dump())
     evidence=candidate.evidence
     used=[]
-    measurement_pattern=r"(?<![\\w.\\-+])"+VALUE+r"\\b"
-    if re.search(r"[-+]\\d+(?:\\.\\d+)?\\s*(?:mm|cm|m|ft|in)\\b",command,re.I):
+    measurement_pattern=r"(?<![\w.\-+])"+VALUE+r"\b"
+    if re.search(r"[-+]\d+(?:\.\d+)?\s*(?:mm|cm|m|ft|in)\b",command,re.I):
         raise ValueError("Signed measurements require clarification")
     def literal(quote):
         # Exact contiguous input evidence; no reconstructed or paraphrased quotation.
