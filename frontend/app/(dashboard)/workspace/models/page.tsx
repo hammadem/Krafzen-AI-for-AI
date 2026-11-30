@@ -245,7 +245,7 @@ export default function ModelsPage() {
                         <section className="rounded-xl border border-white/10 p-5 space-y-4">
                             <div className="flex gap-2 items-center"><Box className="h-5 w-5"/><h2 className="font-semibold">Select imported IFC</h2></div>
                             <label className="block text-sm">Project
-                                <select aria-label="BIM project" value={projectId} onChange={(e)=>{setProjectId(e.target.value);setFiles([]);setFileId("");setSecondaryFileId("");setModel(null);}}
+                                <select aria-label="BIM project" value={projectId} onChange={(e)=>{if(e.target.value===projectId)return;setProjectId(e.target.value);setFiles([]);setFileId("");setSecondaryFileId("");setModel(null);}}
                                     className="mt-2 w-full p-2 rounded-lg bg-slate-900 border border-white/20">
                                     <option value="">{projects.length?"Choose a project":"No projects"}</option>
                                     {projects.map((p) => <option value={p.id} key={p.id}>{p.title || p.input_text || "Untitled project"}</option>)}
