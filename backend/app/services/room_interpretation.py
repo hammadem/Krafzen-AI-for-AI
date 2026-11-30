@@ -45,7 +45,7 @@ def parse_explicit_room(command):
     match = re.fullmatch(r"room ([^;\r\n]{1,80}) width "+VALUE+r" length "+VALUE+r" wall "+VALUE, clauses[0], re.I)
     if not match:
         match = re.fullmatch(
-            r"(?:create|design|make) (?:a )?room (?:called|named) ([^;,\r\n]{1,80})"
+            r"(?:create|design|make) (?:a )?room (?:called|named) ([^;,\r\n]{1,80}?)"
             r",? (?:with )?(?:an? )?(?:exterior )?width (?:of )?"+VALUE+
             r",? (?:and )?(?:an? )?(?:exterior )?length (?:of )?"+VALUE+
             r",? (?:and )?wall thickness (?:of )?"+VALUE, clauses[0],re.I)
