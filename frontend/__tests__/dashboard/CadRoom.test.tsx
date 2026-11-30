@@ -11,7 +11,7 @@ vi.mock("@/context/AuthContext", () => ({
     }),
 }));
 vi.mock("@/lib/api/api", () => ({
-    getAllProjects: projects, getAllJobs: jobs, getAllFiles: vi.fn().mockResolvedValue({ok:true,data:[]}),
+    getAllProjects: projects, getAllJobs: jobs, getProjectFiles: vi.fn().mockResolvedValue({ok:true,data:[]}),
     createParametricRoom: createRoom, getFileSignedUrl: signedUrl, interpretParametricRoom: interpretRoom,
 }));
 
@@ -42,7 +42,9 @@ describe("Measured parametric CAD room workspace", () => {
 
     it("submits only explicit dimensions and saves the confirmed real CAD record", async () => {
         render(<RoomCadPage />);
-        await waitFor(() => expect(jobs).toHaveBeenCalled());
+        await waitFor(() => expect(screen.getByLabelText("CAD project")).toHaveValue("project-1"));
+        expect(screen.queryByLabelText("CAD job")).not.toBeInTheDocument();
+        expect(screen.queryByLabelText("Interpretation provider")).not.toBeInTheDocument();
         fireEvent.change(screen.getByLabelText("Room name"), { target: { value: "Kitchen" } });
         fireEvent.change(screen.getByLabelText("Exterior width (m)"), { target: { value: "3.66" } });
         fireEvent.change(screen.getByLabelText("Exterior length (m)"), { target: { value: "3.05" } });
@@ -55,7 +57,7 @@ describe("Measured parametric CAD room workspace", () => {
         expect(createRoom).toHaveBeenCalledWith(
             { userId: "user-1", access_token: "token" },
             {
-                project_id: "project-1", job_id: "job-1",
+                project_id: "project-1",
                 room_name: "Kitchen",
                 exterior_width_m: 3.66, exterior_length_m: 3.05,
                 wall_thickness_m: 0.2,
@@ -72,8 +74,8 @@ describe("Measured parametric CAD room workspace", () => {
 
     it("populates reviewable fields but does not create a file until confirmed", async () => {
         render(<RoomCadPage />);
-        await waitFor(() => expect(jobs).toHaveBeenCalled());
-        fireEvent.change(screen.getByLabelText("Interpret room requirements"),{target:{value:"room Office width 5 m length 4 m wall 200 mm; door south at 1 m width 900 mm"}});
+        await waitFor(() => expect(screen.getByLabelText("CAD project")).toHaveValue("project-1"));
+        fireEvent.change(screen.getByLabelText("Describe room measurements (optional)"),{target:{value:"room Office width 5 m length 4 m wall 200 mm; door south at 1 m width 900 mm"}});
         fireEvent.click(screen.getByRole("button",{name:"Preview room specification"}));
         expect(await screen.findByText(/Explicit command parsed/)).toBeInTheDocument();
         expect(screen.getByLabelText("Room name")).toHaveValue("Office");
@@ -85,7 +87,7 @@ describe("Measured parametric CAD room workspace", () => {
 
     it("requires explicit measurements; never invents a room width", async () => {
         render(<RoomCadPage />);
-        await waitFor(() => expect(jobs).toHaveBeenCalled());
+        await waitFor(() => expect(screen.getByLabelText("CAD project")).toHaveValue("project-1"));
         fireEvent.click(screen.getByRole("button", { name: "Generate and save DXF" }));
         expect(screen.getByRole("alert")).toHaveTextContent(/Enter a name, exterior width/);
         expect(createRoom).not.toHaveBeenCalled();
@@ -96,7 +98,7 @@ describe("Measured parametric CAD room workspace", () => {
             ok: false, error: { message: "CAD drawing could not be persisted" }
         });
         render(<RoomCadPage />);
-        await waitFor(() => expect(jobs).toHaveBeenCalled());
+        await waitFor(() => expect(screen.getByLabelText("CAD project")).toHaveValue("project-1"));
         fireEvent.change(screen.getByLabelText("Room name"), { target: { value: "Kitchen" } });
         fireEvent.change(screen.getByLabelText("Exterior width (m)"), { target: { value: "3.66" } });
         fireEvent.change(screen.getByLabelText("Exterior length (m)"), { target: { value: "3.05" } });

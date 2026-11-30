@@ -11,7 +11,7 @@ import {
     updateFieldInspectionStatus, getFieldReportPdf,
 } from "@/lib/api/api";
 
-type Project = { id: string; input_text?: string | null };
+type Project = { id: string; title?: string | null; input_text?: string | null };
 type Discipline = "architecture" | "structural" | "mechanical" | "electrical" | "plumbing" | "site" | "other";
 type Severity = "low" | "medium" | "high" | "critical";
 type InspectionStatus = "open" | "in_progress" | "resolved" | "verified";
@@ -62,8 +62,8 @@ export default function FieldPage() {
             }
             if (active) {
                 setProjects(found);
-                setProjectId((previous) => found.some((p) => p.id === previous)
-                    ? previous : found[0]?.id || "");
+                const requested=new URLSearchParams(window.location.search).get("project");
+                setProjectId(previous=>found.some(p=>p.id===previous)?previous:found.some(p=>p.id===requested)?requested!:found.length===1?found[0].id:"");
             }
         };
         void load().catch((reason: unknown) => {
@@ -184,8 +184,8 @@ export default function FieldPage() {
                             <label className="block text-sm">Project
                                 <select aria-label="Inspection project" value={projectId} onChange={(e) => setProjectId(e.target.value)}
                                     className="mt-2 w-full rounded-lg border border-white/20 bg-slate-900 p-2">
-                                    {projects.length === 0 && <option value="">No projects found</option>}
-                                    {projects.map((p) => <option key={p.id} value={p.id}>{p.input_text || p.id}</option>)}
+                                    <option value="">{projects.length?"Choose a project":"No projects"}</option>
+                                    {projects.map((p) => <option key={p.id} value={p.id}>{p.title || p.input_text || "Untitled project"}</option>)}
                                 </select>
                             </label>
                             <label className="block text-sm">Issue title

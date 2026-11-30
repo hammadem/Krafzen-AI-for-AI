@@ -234,6 +234,29 @@ export async function getAllFiles(
 ) {
     return apiClient("GET", FILE_URLS.GET_ALL_FILES(jobId), user);
 };
+/** All active project drawings, without exposing internal source containers. */
+export async function getProjectFiles(user: User | null, projectId: string): Promise<ApiRes> {
+    const all: unknown[] = [];
+    for(let offset=0;offset<=10000;offset+=100){
+        const result=await apiClient("GET","/api/v1/files/project/"+encodeURIComponent(projectId)+"?offset="+offset+"&limit=100",user);
+        if(!result.ok)return result;
+        if(!Array.isArray(result.data))throw Error("Invalid project drawing response");
+        all.push(...result.data);
+        if(result.data.length<100)return {...result,data:all as unknown as ApiRes["data"]};
+    }
+    throw Error("Project drawing catalog exceeds supported size");
+}
+
+export async function importProjectFile(user: User | null, projectId:string, file:File, kind:"dxf"|"dwg"|"ifc"|"document"){
+    const form=new FormData();form.append("project_id",projectId);form.append("upload",file,file.name);
+    return apiClient("POST","/api/v1/files/import-"+kind,user,form);
+}
+
+export async function importProjectRevitBridge(user:User|null,projectId:string,source:File,ifc:File){
+    const form=new FormData();form.append("project_id",projectId);form.append("source",source,source.name);form.append("upload",ifc,ifc.name);form.append("confirmed","true");
+    return apiClient("POST","/api/v1/files/import-revit-bridge",user,form);
+}
+
 export async function deleteAFile(
     user: User | null,
     fileId: string
@@ -727,7 +750,7 @@ export async function createParametricRoom(
     user: User | null,
     request: {
         project_id: string;
-        job_id: string;
+        job_id?: string;
         room_name: string;
         exterior_width_m: number;
         exterior_length_m: number;

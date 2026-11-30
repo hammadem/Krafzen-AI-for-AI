@@ -172,8 +172,8 @@ def main():
                     expect(page.get_by_label("Room name",exact=True)).to_have_value("Browser measured room")
                     pid,jid=projects[0]
                     page.get_by_label("CAD project",exact=True).select_option(pid)
-                    page.get_by_label("CAD job",exact=True).select_option(jid)
-                    page.get_by_label("Interpret room requirements",exact=True).fill("room Browser measured room width 5000 mm length 4 m wall 20 cm; door south at 1 m width 900 mm; window north at 2 m width 1200 mm")
+                    assert page.get_by_label("CAD job",exact=True).count()==0 and page.get_by_label("Interpretation provider",exact=True).count()==0
+                    page.get_by_label("Describe room measurements (optional)",exact=True).fill("room Browser measured room width 5000 mm length 4 m wall 20 cm; door south at 1 m width 900 mm; window north at 2 m width 1200 mm")
                     page.get_by_role("button",name="Preview room specification",exact=True).click()
                     expect(page.get_by_text("Explicit command parsed. Review the populated measurements before generating.",exact=True)).to_be_visible(timeout=60000)
                     expect(page.get_by_label("Room name",exact=True)).to_have_value("Browser measured room")
@@ -194,13 +194,12 @@ def main():
                     assert doc.header["$INSUNITS"]==6 and len(doc.modelspace().query("DIMENSION"))>=2
                     assert {"WALLS","DOORS","WINDOWS","DIMENSIONS"}.issubset({e.dxf.layer for e in doc.modelspace()})
                     note("Browser creates real dimensioned DXF and downloads verified private bytes")
-                    saved_files=requests.get(API+"/api/v1/files/",headers=headers,params={"job_id":jid},timeout=20)
+                    saved_files=requests.get(API+"/api/v1/files/project/"+pid,headers=headers,timeout=20)
                     assert saved_files.status_code==200
                     fid=next(row["id"] for row in saved_files.json() if row["name"]=="Browser measured room.dxf")
                     page.goto(WEB+"/workspace/cad/layouts",wait_until="domcontentloaded")
                     expect(page.get_by_role("heading",name="Native multi-room CAD",exact=True)).to_be_visible(timeout=60000)
                     page.get_by_label("Layout project",exact=True).select_option(pid)
-                    page.get_by_label("Layout job",exact=True).select_option(jid)
                     page.get_by_role("button",name="Load explicit two-room example",exact=True).click()
                     page.get_by_role("button",name="Validate and preview layout",exact=True).click()
                     expect(page.get_by_role("heading",name="Validated room envelopes",exact=True)).to_be_visible(timeout=60000)
@@ -281,7 +280,7 @@ def main():
                     note("Reviews frontend calls real source diagnostic and executes local trained symbol inference")
                     page.goto(WEB+"/workspace/imports",wait_until="domcontentloaded")
                     page.get_by_label("Project for import",exact=True).select_option(pid)
-                    page.get_by_label("Job for import",exact=True).select_option(jid)
+                    assert page.get_by_label("Job for import",exact=True).count()==0
                     expect(page.get_by_role("heading",name="Revit (RVT) desktop bridge",exact=True)).to_be_visible()
                     expect(page.get_by_role("button",name="Import Revit model through IFC",exact=True)).to_be_disabled()
                     page.get_by_label("Original RVT",exact=True).set_input_files({"name":"invalid.rvt","mimeType":"application/octet-stream","buffer":b"not a native Revit file"*40})
@@ -300,7 +299,7 @@ def main():
                         ImageDraw.Draw(crop).text((80,80),"ROOM 101 WIDTH 3200 MM",font=ImageFont.truetype("DejaVuSans.ttf",42),fill="black")
                         png=io.BytesIO();crop.save(png,format="PNG")
                         page.get_by_label("Choose a CAD, BIM or document file",exact=True).set_input_files({"name":"browser-ocr.png","mimeType":"image/png","buffer":png.getvalue()})
-                        expect(page.get_by_text("Document scanned, parsed and saved to this project job.",exact=True)).to_be_visible(timeout=90000)
+                        expect(page.get_by_text("Document scanned, parsed and saved to this project.",exact=True)).to_be_visible(timeout=90000)
                         expect(page.get_by_text("OCR text (unverified)",exact=True)).to_be_visible()
                         page.get_by_text("OCR text (unverified)",exact=True).click()
                         expect(page.get_by_text("ROOM 101 WIDTH 3200 MM",exact=False)).to_be_visible()
@@ -311,10 +310,9 @@ def main():
                             raw,_=create_real_solid(Path(temp)/"browser.ifc")
                         bp,bj=projects[2]
                         page.get_by_label("Project for import",exact=True).select_option(bp)
-                        page.get_by_label("Job for import",exact=True).select_option(bj)
                         page.get_by_label("Choose a CAD, BIM or document file",exact=True).set_input_files({"name":"browser.ifc","mimeType":"application/octet-stream","buffer":raw})
                         expect(page.get_by_text("IFC model imported with parsed project and element metadata.",exact=True)).to_be_visible(timeout=90000)
-                        response=requests.get(API+"/api/v1/files/",headers=headers,params={"job_id":bj},timeout=20)
+                        response=requests.get(API+"/api/v1/files/project/"+bp,headers=headers,timeout=20)
                         model_id=next(row["id"] for row in response.json() if row["name"]=="browser.ifc")
                         page.goto(WEB+"/workspace/models",wait_until="domcontentloaded")
                         page.get_by_label("BIM project",exact=True).select_option(bp)
@@ -395,7 +393,7 @@ def main():
                         note("Browser compares real imported DXF versions, persists expected geometry difference and downloads PDF")
                         page.goto(WEB+"/workspace/exports",wait_until="domcontentloaded")
                         page.get_by_label("Export source project",exact=True).select_option(pid)
-                        page.get_by_label("Export source job",exact=True).select_option(jid)
+                        assert page.get_by_label("Export source job",exact=True).count()==0
                         page.get_by_label("Export source drawing",exact=True).select_option(ids[0])
                         page.get_by_role("button",name="Queue CAD export",exact=True).click()
                         expect(page.get_by_text("Export queued. It will run when a dedicated export worker is configured and online.",exact=True)).to_be_visible()
@@ -516,7 +514,7 @@ def main():
                     page.get_by_placeholder("Search projects...").fill("Browser")
                     for name in names:
                         expect(page.get_by_text(name,exact=True)).to_be_visible(timeout=60000)
-                    response=requests.get(API+"/api/v1/files/",headers=headers,params={"job_id":projects[0][1]},timeout=20)
+                    response=requests.get(API+"/api/v1/files/project/"+projects[0][0],headers=headers,timeout=20)
                     assert response.status_code==200 and any(x.get("name")=="Browser measured room.dxf" for x in response.json())
                     note("Close browser, new login, all three projects and generated file persist")
                 browser.close()

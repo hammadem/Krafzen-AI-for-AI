@@ -136,7 +136,7 @@ export default function ProjectsDashboard() {
       <div className="flex items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-white">Your Projects</h1>
-          <p className="text-[#94a3b8] mt-1 text-sm">Manage and organize your AI-generated CAD designs.</p>
+          <p className="text-[#94a3b8] mt-1 text-sm">Manage drawings, models, reviews and project evidence.</p>
         </div>
         <button type="button" onClick={() => { setEditing('new'); setMutationError(''); }}
           className="flex items-center gap-2 px-5 py-2.5 bg-[#54e3b5] text-[#06080d] rounded-xl font-bold text-sm transition-all hover:shadow-[0_0_20px_rgba(84,227,181,0.3)] hover:scale-105 active:scale-95 shrink-0"
@@ -210,15 +210,14 @@ export default function ProjectsDashboard() {
             </div>
             <div className="text-center">
               <h3 className="text-white font-semibold text-lg">No projects yet</h3>
-              <p className="text-[#94a3b8] text-sm mt-1">Start your first AI CAD design in the workspace.</p>
+              <p className="text-[#94a3b8] text-sm mt-1">Create a project, then start a drawing or import existing files.</p>
             </div>
-            <Link
-              href="/workspace"
+            <button type="button" onClick={()=>{setEditing("new");setMutationError("");}}
               className="flex items-center gap-2 px-5 py-2.5 bg-[#54e3b5] text-[#06080d] rounded-xl font-bold text-sm transition-all hover:shadow-[0_0_20px_rgba(84,227,181,0.3)] hover:scale-105 active:scale-95"
             >
               <Plus className="w-4 h-4" />
               Start a Project
-            </Link>
+            </button>
           </div>
         ) : visible.length === 0 ? (
           /* Empty (search returned nothing) */
@@ -267,6 +266,9 @@ export default function ProjectsDashboard() {
                       </span>
                     </div>
                   </Link>
+                  <div className="flex flex-wrap gap-2 border-t border-white/10 pt-3 text-xs">
+                    {([["Design","cad"],["Files","imports"],["Review","reviews"],["Export","exports"],["BIM","models"],["Compliance","compliance"],["Compare","as-built"],["Field","field"]] as const).map(([label,route])=><Link key={route} href={"/workspace/"+route+"?project="+encodeURIComponent(project.id)} className="rounded border border-white/15 px-3 py-2 hover:border-emerald-300">{label}</Link>)}
+                  </div>
                   <div className="flex gap-4 text-xs">
                     <button type="button" onClick={()=>{setEditing(project);setMutationError('');}} className="text-[#54e3b5] underline">Edit details</button>
                     <button type="button" onClick={()=>{setDeleting(project);setMutationError('');}} className="text-red-300 underline">Delete project</button>

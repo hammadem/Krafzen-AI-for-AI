@@ -467,6 +467,33 @@ def main():
         assert doc.header["$INSUNITS"] == 6
         assert len(doc.modelspace().query("DIMENSION")) >= 2
         note("A","Downloaded private DXF parses with real dimension entities and metre units")
+        # Brand-new project must support native drawing without pre-created jobs.
+        fresh=check(client.post(base+"/projects/",headers=headers,json={"input_text":"Project-first QA"}),201).json()["id"]
+        assert check(client.get(base+"/jobs/",headers=headers,params={"project_id":fresh})).json()==[]
+        simple_room={"project_id":fresh,"room_name":"Project-first room","exterior_width_m":5,"exterior_length_m":4,"wall_thickness_m":.2,"openings":[]}
+        assert client.post(base+"/cad/rooms",headers=other,json=simple_room).status_code in (403,404)
+        check(client.post(base+"/cad/rooms",headers=headers,json={**simple_room,"exterior_width_m":0.1}),422)
+        assert check(client.get(base+"/jobs/",headers=headers,params={"project_id":fresh})).json()==[]
+        new_room=check(client.post(base+"/cad/rooms",headers=headers,json=simple_room),201).json()["file"]
+        assert new_room["job_id"] and new_room["project_id"]==fresh
+        catalog=check(client.get(base+"/files/project/"+fresh,headers=headers)).json()
+        assert [row["id"] for row in catalog]==[new_room["id"]]
+        check(client.get(base+"/files/project/"+fresh,headers=other),404)
+        check(client.post(base+"/cad/rooms",headers=headers,json={**simple_room,"job_id":j}),404)
+        if scanner_available():
+            scanned=check(client.post(base+"/files/import-dxf",headers=headers,
+                data={"project_id":fresh},files={"upload":("project-first-source.dxf",drawing(),"application/dxf")}),201).json()
+            assert scanned["project_id"]==fresh and scanned["job_id"]!=new_room["job_id"]
+            catalog=check(client.get(base+"/files/project/"+fresh,headers=headers)).json()
+            assert {row["id"] for row in catalog}=={new_room["id"],scanned["id"]}
+            assert check(client.get(base+"/files/project/"+fresh,headers=headers,params={"limit":1,"offset":1})).json()
+            assert client.post(base+"/files/import-dxf",headers=other,data={"project_id":fresh},
+                files={"upload":("foreign.dxf",drawing(),"application/dxf")}).status_code in (403,404)
+        check(client.post(base+"/projects/"+fresh+"/archive",headers=headers))
+        check(client.post(base+"/cad/rooms",headers=headers,json=simple_room),409)
+        check(client.post(base+"/projects/"+fresh+"/restore",headers=headers))
+        note("Project-first","Actual no-job project generates native CAD, automatic source records, canonical file catalog and tenant/archive isolation")
+
         layout_spec={"name":"Native layout QA","rooms":[
             {"room_name":"Office","x_m":0,"y_m":0,"exterior_width_m":5,"exterior_length_m":4,"wall_thickness_m":.2,
              "openings":[{"kind":"door","side":"east","offset_m":1,"clear_width_m":.9},{"kind":"window","side":"north","offset_m":2,"clear_width_m":1.2}]},
@@ -480,7 +507,7 @@ def main():
         layout=check(client.post(layout_path+"/preview",headers=headers,json=layout_request)).json()
         assert layout["requires_confirmation"] and layout["geometry"]["room_count"]==2
         assert layout["geometry"]["adjacencies"][0]["paired_door_count"]==1
-        create_layout={**layout_request,"job_id":j,"expected_spec_sha256":layout["geometry"]["spec_sha256"]}
+        create_layout={**layout_request,"expected_spec_sha256":layout["geometry"]["spec_sha256"]}
         check(client.post(layout_path,headers=headers,json={**create_layout,"expected_spec_sha256":"0"*64}),409)
         saved_layout=check(client.post(layout_path,headers=headers,json=create_layout),201).json()
         layout_id=saved_layout["file"]["id"]

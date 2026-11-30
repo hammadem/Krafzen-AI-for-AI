@@ -10,9 +10,10 @@ from pydantic import BaseModel, Field
 from app.db.queries.file_queries import create_file, get_file
 from app.routes.asbuilt_routes import _read_dxf
 from app.services.cad_command_service import propose_room_edit
-from app.db.queries.job_queries import get_job
 from app.db.queries.project_queries import get_project
+from app.db.queries.job_queries import get_job
 from app.middlewares.auth import require_auth
+from app.services.project_source_service import resolve_project_source
 from app.core.config import settings
 from app.services.room_interpretation import parse_explicit_room, interpret_with_gemini
 from app.services.activity_service import record_audit_event
@@ -31,7 +32,7 @@ class OpeningRequest(BaseModel):
 
 class RoomRequest(BaseModel):
     project_id: UUID
-    job_id: UUID
+    job_id: UUID | None = None
     room_name: str = Field(min_length=1, max_length=80)
     exterior_width_m: float = Field(ge=1, le=100, allow_inf_nan=False)
     exterior_length_m: float = Field(ge=1, le=100, allow_inf_nan=False)
@@ -93,10 +94,11 @@ async def create_parametric_room_drawing(
 
 async def _persist_room(payload: RoomRequest, user: dict, source: dict | None = None):
     project_id = str(payload.project_id)
-    job_id = str(payload.job_id)
-    job = await get_job(job_id, user)
-    if not job or str(job.get("project_id") or "") != project_id:
-        raise HTTPException(status_code=404, detail="Project job not found")
+    job_id = str(payload.job_id) if payload.job_id else None
+    if job_id:
+        job = await get_job(job_id, user)
+        if not job or str(job.get("project_id") or "") != project_id:
+            raise HTTPException(status_code=404, detail="Project source not found")
     project = await get_project(project_id, user)
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
@@ -122,6 +124,8 @@ async def _persist_room(payload: RoomRequest, user: dict, source: dict | None = 
 
     if len(raw) > 25 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="Generated DXF exceeds file limit")
+    if not job_id:
+        job_id = await resolve_project_source(user, project_id=project_id)
     user_id = str(user["user_id"])
     filename = f"room_{uuid4().hex}.dxf"
     path = f"{user_id}/{project_id}/generated/{job_id}/{filename}"

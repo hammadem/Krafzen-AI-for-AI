@@ -17,6 +17,7 @@ from app.db.queries.file_queries import (
     update_file,
 )
 from app.middlewares.auth import require_auth
+from app.services.project_source_service import resolve_project_source
 from app.models.file_model import FileCreate, FileResponse, FileUpdate
 from app.services.import_service import import_document_for_job, import_dwg_for_job, import_dxf_for_job, import_ifc_for_job, import_revit_bridge_for_job
 from app.services.notification_service import create_notification
@@ -43,12 +44,14 @@ async def create_file_route(
 
 @router.post("/import-dxf", response_model=FileResponse, status_code=201)
 async def import_dxf_route(
-    job_id: str = Form(...),
+    job_id: str | None = Form(None), project_id: str | None = Form(None),
     upload: UploadFile = File(...),
     user=Depends(require_auth),
 ):
     """Accept a DXF into a verified project/job after mandatory scanning."""
     try:
+        if project_id or not job_id:
+            job_id = await resolve_project_source(user, project_id=project_id, job_id=job_id)
         record = await import_dxf_for_job(job_id=job_id, upload=upload, user=user)
         await create_notification(
             user_id=user["user_id"], notification_type="import_completed",
@@ -61,8 +64,10 @@ async def import_dxf_route(
 
 
 @router.post("/import-dwg", response_model=FileResponse, status_code=201)
-async def import_dwg_route(job_id: str = Form(...), upload: UploadFile = File(...), user=Depends(require_auth)):
+async def import_dwg_route(job_id: str | None = Form(None), project_id: str | None = Form(None), upload: UploadFile = File(...), user=Depends(require_auth)):
     try:
+        if project_id or not job_id:
+            job_id = await resolve_project_source(user, project_id=project_id, job_id=job_id)
         record = await import_dwg_for_job(job_id=job_id, upload=upload, user=user)
         await create_notification(user_id=user["user_id"], notification_type="import_completed",
             message="DWG converted and validated as DXF: " + record["name"],
@@ -74,12 +79,14 @@ async def import_dwg_route(job_id: str = Form(...), upload: UploadFile = File(..
 
 @router.post("/import-ifc", response_model=FileResponse, status_code=201)
 async def import_ifc_route(
-    job_id: str = Form(...),
+    job_id: str | None = Form(None), project_id: str | None = Form(None),
     upload: UploadFile = File(...),
     user=Depends(require_auth),
 ):
     """Import scanned and parsed IFC models with stored BIM metadata."""
     try:
+        if project_id or not job_id:
+            job_id = await resolve_project_source(user, project_id=project_id, job_id=job_id)
         record = await import_ifc_for_job(job_id=job_id, upload=upload, user=user)
         await create_notification(
             user_id=user["user_id"], notification_type="import_completed",
@@ -92,11 +99,13 @@ async def import_ifc_route(
 
 
 @router.post("/import-revit-bridge", response_model=FileResponse, status_code=201)
-async def import_revit_bridge_route(job_id: str = Form(...), source: UploadFile = File(...),
+async def import_revit_bridge_route(job_id: str | None = Form(None), project_id: str | None = Form(None), source: UploadFile = File(...),
     upload: UploadFile = File(...), confirmed: bool = Form(...), user=Depends(require_auth)):
     try:
         if not confirmed:
             raise HTTPException(status_code=422, detail="Confirm the RVT and IFC source relationship")
+        if project_id or not job_id:
+            job_id = await resolve_project_source(user, project_id=project_id, job_id=job_id)
         record = await import_revit_bridge_for_job(job_id=job_id,source=source,upload=upload,user=user)
         await create_notification(user_id=user["user_id"],notification_type="import_completed",
             message="Revit-exported IFC imported: "+record["name"],project_id=record["project_id"],
@@ -109,12 +118,14 @@ async def import_revit_bridge_route(job_id: str = Form(...), source: UploadFile 
 
 @router.post("/import-document", response_model=FileResponse, status_code=201)
 async def import_document_route(
-    job_id: str = Form(...),
+    job_id: str | None = Form(None), project_id: str | None = Form(None),
     upload: UploadFile = File(...),
     user=Depends(require_auth),
 ):
     """Import an authenticated, scanned and parsed project document."""
     try:
+        if project_id or not job_id:
+            job_id = await resolve_project_source(user, project_id=project_id, job_id=job_id)
         record = await import_document_for_job(job_id=job_id, upload=upload, user=user)
         await create_notification(
             user_id=user["user_id"], notification_type="import_completed",
@@ -133,6 +144,32 @@ async def list_files(
 ):
     files = await get_files(job_id, user)
     return files
+
+
+@router.get("/project/{project_id}", response_model=list[FileResponse])
+async def list_project_files(project_id: str, offset: int = Query(0, ge=0, le=10000),
+    limit: int = Query(100, ge=1, le=100), user=Depends(require_auth)):
+    """Canonical project-wide drawings, including legacy records with null project_id."""
+    from uuid import UUID
+    from fastapi.concurrency import run_in_threadpool
+    from app.db.supabase_client import db
+    from app.utils.validators import _user_owns_project
+    try:
+        project_id = str(UUID(project_id))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Invalid project identifier") from exc
+    if not await _user_owns_project(project_id, user["user_id"]):
+        raise HTTPException(status_code=404, detail="Project not found")
+    try:
+        result = await run_in_threadpool(lambda: db.table("files")
+            .select("*,jobs!inner(project_id)").eq("jobs.project_id", project_id)
+            .or_(f"project_id.is.null,project_id.eq.{project_id}")
+            .is_("archived_at","null").order("created_at",desc=True)
+            .order("id",desc=True).range(offset,offset+limit-1).execute())
+        return [{**{k:v for k,v in row.items() if k!="jobs"}, "project_id":project_id}
+                for row in result.data or []]
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Project drawings unavailable") from exc
 
 
 @router.get("/capabilities")

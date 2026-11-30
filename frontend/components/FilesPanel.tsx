@@ -4,10 +4,10 @@ import { useRef, useState } from "react";
 import FileManager from "@/components/FileManager";
 import RevitBridgeImport from "@/components/bim/RevitBridgeImport";
 import { useAuth } from "@/context/AuthContext";
-import { importDocumentFile, importDwgFile, importDxfFile, importIfcFile } from "@/lib/api/api";
+import { importDocumentFile, importDwgFile, importDxfFile, importIfcFile, importProjectFile } from "@/lib/api/api";
 
 /** Authenticated multi-format upload. The backend scans, validates and persists. */
-export default function FilesPanel({ jobId }: { jobId: string }) {
+export default function FilesPanel({ jobId, projectId }: { jobId?: string; projectId?: string }) {
     const { user } = useAuth();
     const fileInput = useRef<HTMLInputElement>(null);
     const [uploading, setUploading] = useState(false);
@@ -34,12 +34,12 @@ export default function FilesPanel({ jobId }: { jobId: string }) {
         }
         setUploading(true);
         try {
-            const result = format === "ifc"
-                ? await importIfcFile(user, jobId, file)
-                : format === "dwg" ? await importDwgFile(user, jobId, file)
+            const result = projectId ? await importProjectFile(user,projectId,file,format==="ifc"||format==="dwg"||format==="dxf"?format:"document") : format === "ifc"
+                ? await importIfcFile(user, jobId!, file)
+                : format === "dwg" ? await importDwgFile(user, jobId!, file)
                 : format === "dxf"
-                    ? await importDxfFile(user, jobId, file)
-                    : await importDocumentFile(user, jobId, file);
+                    ? await importDxfFile(user, jobId!, file)
+                    : await importDocumentFile(user, jobId!, file);
             if (!result.ok) {
                 setError(result.error?.message || "Import failed.");
                 return;
@@ -49,8 +49,8 @@ export default function FilesPanel({ jobId }: { jobId: string }) {
                 ? "IFC model imported with parsed project and element metadata."
                 : format === "dwg" ? "DWG converted to validated DXF and saved with source hash."
                 : format === "dxf"
-                    ? "DXF drawing imported and linked to this job."
-                    : "Document scanned, parsed and saved to this project job.");
+                    ? "DXF drawing imported and linked to this project."
+                    : "Document scanned, parsed and saved to this project.");
         } catch {
             setError("Import failed. Please retry.");
         } finally {
@@ -73,7 +73,7 @@ export default function FilesPanel({ jobId }: { jobId: string }) {
                 />
                 <button
                     type="button"
-                    disabled={uploading || !jobId}
+                    disabled={uploading || (!jobId&&!projectId)}
                     onClick={() => fileInput.current?.click()}
                     className="rounded-md bg-[#54e3b5] px-3 py-1.5 text-xs font-semibold text-black disabled:opacity-50"
                 >
@@ -82,8 +82,8 @@ export default function FilesPanel({ jobId }: { jobId: string }) {
             </div>
             {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
             {message && <p role="status" className="text-xs text-[#54e3b5]">{message}</p>}
-            <RevitBridgeImport key={jobId+":"+(user?.userId||"")} user={user} jobId={jobId} onSaved={()=>setRevision(v=>v+1)}/>
-            <FileManager key={revision} jobId={jobId} />
+            <RevitBridgeImport key={(projectId||jobId)+":"+(user?.userId||"")} user={user} jobId={jobId} projectId={projectId} onSaved={()=>setRevision(v=>v+1)}/>
+            <FileManager key={revision} jobId={jobId} projectId={projectId}/>
         </div>
     );
 }
