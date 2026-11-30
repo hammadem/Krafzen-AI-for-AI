@@ -67,6 +67,21 @@ def synthetic_floor_plan():
     draw.arc((490, 395, 630, 535), 90, 180, fill="black", width=4)
     for at, text in [((155, 163), "ROOM A"), ((550, 278), "ROOM B"), ((150, 475), "ROOM C"), ((560, 380), "ROOM D")]:
         draw.text(at, text, font=label, fill="black")
+    for a, b in [((200,145),(350,145)),((710,620),(850,620))]:
+        draw.line((a,b), fill="gray", width=6)
+        draw.line(((a[0],a[1]+5),(b[0],b[1]+5)), fill="black", width=2)
+    draw.rectangle((350,490,450,590), outline="black", width=3)
+    for y in range(500,590,10):
+        draw.line((350,y,450,y),fill="black",width=2)
+    for x,y in [(125,170),(865,170),(125,585),(865,585)]:
+        draw.rectangle((x,y,x+15,y+15),fill="black")
+    draw.rectangle((520,490,550,550),outline="black",width=2)
+    for y in range(495,545,8):
+        draw.line((520,y,550,min(y+10,550)),fill="black",width=1)
+    draw.line((75,120,75,645),fill="gray",width=1)
+    draw.line((75,645,925,645),fill="gray",width=1)
+    draw.text((425,625),"8.00 m (fixture)",font=label,fill="black")
+    draw.text((100,110),"4.75 m (fixture depth)",font=label,fill="black")
     draw.text((45, 655), "QA FIXTURE | NOT AI-GENERATED | NO ENGINEERING APPROVAL", font=label, fill="black")
     output = io.BytesIO()
     image.save(output, format="PNG")
