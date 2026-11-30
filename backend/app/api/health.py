@@ -8,7 +8,7 @@ import shutil
 import time
 from datetime import UTC, datetime
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from httpx import HTTPError
@@ -53,6 +53,20 @@ async def qa_generation_status():
         "configuration_valid": not settings.QA_SYNTHETIC_GENERATION or active,
         "live_ai_verified": False,
         "engineering_accuracy_verified": False,
+    }
+
+
+@router.get("/export-worker")
+async def export_worker_status(request: Request):
+    """Report the in-process QA task, without claiming a dedicated worker is live."""
+    from app.services.qa_generation import qa_database_allowed
+    task = getattr(request.app.state, "qa_export_worker_task", None)
+    active = bool(qa_database_allowed(settings) and task is not None and not task.done())
+    return {
+        "mode": "qa_api_poller" if active else "dedicated_worker_required",
+        "qa_api_poller_active": active,
+        "dedicated_worker_verified": False,
+        "production_worker_ready": False,
     }
 
 
