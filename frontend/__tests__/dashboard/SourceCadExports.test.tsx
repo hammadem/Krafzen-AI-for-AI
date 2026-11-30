@@ -11,7 +11,7 @@ vi.mock("@/context/AuthContext", () => ({
 vi.mock("@/lib/api/api", () => ({
     getAllProjects: projects,
     getAllJobs: jobs,
-    getAllFiles: files,
+    getProjectFiles: files,
     createProjectExport: createExport,
 }));
 
@@ -25,7 +25,7 @@ describe("Actual DXF export form", () => {
         });
         files.mockReset().mockResolvedValue({
             ok: true, data: [
-                { id: "verified-file-1", name: "plan-v1.dxf", file_type: "dxf" },
+                { id: "verified-file-1", job_id: "job-1", name: "plan-v1.dxf", file_type: "dxf" },
                 { id: "ifc-ignored", name: "structure.ifc", file_type: "ifc" },
             ]
         });
@@ -43,6 +43,7 @@ describe("Actual DXF export form", () => {
         const button = await screen.findByRole("button", { name: "Queue CAD export" });
         await waitFor(() => expect(button).toBeEnabled());
         expect(screen.getByLabelText("Export source drawing")).toHaveValue("verified-file-1");
+        expect(screen.queryByLabelText("Export source job")).not.toBeInTheDocument();
         fireEvent.click(button);
         await waitFor(() => expect(createExport).toHaveBeenCalledTimes(1));
         expect(createExport).toHaveBeenCalledWith(
@@ -64,7 +65,7 @@ describe("Actual DXF export form", () => {
         render(<NewExportForm onCreated={vi.fn()} />);
         await waitFor(() => expect(files).toHaveBeenCalledOnce());
         expect(screen.getByRole("button", { name: "Queue CAD export" })).toBeDisabled();
-        expect(screen.getByText(/No imported DXF in this job/)).toBeInTheDocument();
+        expect(screen.getByText(/No DXF in this project/)).toBeInTheDocument();
     });
 
     it("surfaces the backend export error without claiming success", async () => {
