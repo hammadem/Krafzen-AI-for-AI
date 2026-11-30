@@ -117,7 +117,7 @@ class Settings(BaseSettings):
     # API_2_CONVERT_KEY / URL removed.
     
     # Simple Local DXF Generation is now default and only option.
-    DXF_GENERATION_METHOD: str = "LOCAL"  # LOCAL | API (legacy)
+    DXF_GENERATION_METHOD: str = "LOCAL"  # LOCAL only; retired API modes fail closed
 
     # Stripe
     STRIPE_SECRET_KEY: str | None = None
