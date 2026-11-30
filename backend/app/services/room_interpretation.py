@@ -37,6 +37,10 @@ def validate_candidate(data):
     return spec.model_dump(), geometry
 
 
+class UnsupportedRoomSyntax(ValueError):
+    """No complete supported measured grammar was recognized."""
+
+
 def parse_explicit_room(command):
     """Consume every clause; never ignore an unrecognized requirement."""
     if not isinstance(command, str) or not 1 <= len(command) <= 2000:
@@ -50,7 +54,7 @@ def parse_explicit_room(command):
             r",? (?:and )?(?:an? )?(?:exterior )?length (?:of )?"+VALUE+
             r",? (?:and )?wall thickness (?:of )?"+VALUE, clauses[0],re.I)
     if not match:
-        raise ValueError("Specify the room name, exterior width, length and wall thickness with units.")
+        raise UnsupportedRoomSyntax("Specify the room name, exterior width, length and wall thickness with units.")
     data = {"room_name": match[1].strip(), "exterior_width_m": metre(match[2],match[3]),
             "exterior_length_m": metre(match[4],match[5]), "wall_thickness_m": metre(match[6],match[7]),
             "openings": []}
@@ -59,7 +63,7 @@ def parse_explicit_room(command):
         if not opening:
             opening=re.fullmatch(r"(?:add|include) (?:a )?(door|window) on (?:the )?(north|south|east|west)(?: wall)? at (?:an offset of )?"+VALUE+r" (?:with )?(?:a )?(?:clear )?width (?:of )?"+VALUE,clause,re.I)
         if not opening:
-            raise ValueError("Unrecognized opening clause. Use explicit kind, side, offset and width with units.")
+            raise UnsupportedRoomSyntax("Unrecognized opening clause. Use explicit kind, side, offset and width with units.")
         data["openings"].append({"kind":opening[1].lower(), "side":opening[2].lower(),
             "offset_m":metre(opening[3],opening[4]), "clear_width_m":metre(opening[5],opening[6])})
     return validate_candidate(data)
