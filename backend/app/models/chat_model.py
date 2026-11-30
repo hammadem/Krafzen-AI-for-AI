@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 from uuid import UUID
@@ -31,6 +31,7 @@ class ChatResponse(BaseModel):
     remaining_minutes: float  # Legacy field
     request_balance: dict[str, Any] | None = None  # New request-based balance
     compliance: dict[str, Any] | None = None  # Present when jurisdiction requests US IRC screening
+    generation_mode: Literal["live", "synthetic_qa"] = "live"
 
 class DxfRequest(BaseModel):
     image_url: str
