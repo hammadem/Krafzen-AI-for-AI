@@ -16,6 +16,9 @@ def model_registry():
     intent=load_model()
     symbol=_read("cad_symbol_evaluation.json")
     llm=_read("aec_llm_experiment_evidence.json")
+    pointer=_read("ifc_evidence_pointer_evaluation.json")
+    from app.services.ifc_evidence_pointer import load_verified_pointer
+    load_verified_pointer()
     swiss=_read("swiss_geometry_experiment_evidence.json")
     dataset=_read("aec_dataset_register.json")
     reference=reference_register()
@@ -36,6 +39,17 @@ def model_registry():
             {"name":"Tesseract English OCR","mode":"pretrained_local_engine","runtime_available":bool(shutil.which("tesseract")),
              "scope":"Pretrained OCR; local executable detection only. Actual image import requires malware scanner. Text is not a verified measurement.",
              "workspace_path":"/workspace/imports"},
+            {"name":"Trained IFC evidence selector","mode":"server_source_grounded_readonly","runtime_available":True,
+             "training_count":pointer["training_rows"],"evaluation_count":sum(pointer[k]["count"] for k in ("heldout","external","heldout_challenge","external_challenge")),
+             "correct":sum(pointer[k]["answer_correct"] for k in ("heldout","external","heldout_challenge","external_challenge")),
+             "scope":"Exact approved reference named by user; trained selection plus independent scope guard. Authored question families over limited IFC sources; not general AEC or production engineering accuracy.",
+             "workflow_run":pointer["workflow_run"],"artifact":pointer["artifact"],"artifact_retention_days":pointer["artifact_retention_days"],"source_sha256":pointer["training_sha256"],
+             "workspace_path":"/workspace",
+             "independent_evaluation":{"correct":pointer["external"]["answer_correct"]+pointer["external_challenge"]["answer_correct"],
+                "total":pointer["external"]["count"]+pointer["external_challenge"]["count"],"baseline_correct":None,
+                "scope":"External IFC source regression plus additional fixed challenge families; correct abstentions included.",
+                "source_url":pointer["external_source_url"],"license":pointer["external_license"],
+                "limitation":"Two previously inspected public IFC exports. Exact class counts, schema and inventory only. No physical or code approval."}},
             {"name":"Experimental AEC language model","mode":"offline_experiment","runtime_available":False,
              "training_count":llm["training_rows"],"evaluation_count":llm["evaluation_rows"],
              "correct":llm["after_correct"],"baseline_correct":llm["before_correct"],"scope":llm["scope"],
