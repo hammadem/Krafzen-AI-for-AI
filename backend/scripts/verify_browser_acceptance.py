@@ -43,7 +43,7 @@ def main():
     supabase, dsn, role, anon = configure()
     env = {**os.environ, "NEXT_PUBLIC_SUPABASE_URL": supabase,
            "NEXT_PUBLIC_SUPABASE_ANON_KEY": anon, "NEXT_PUBLIC_API_URL": API,
-           "NEXT_TELEMETRY_DISABLED": "1", "ALLOWED_ORIGINS": WEB}
+           "NEXT_TELEMETRY_DISABLED": "1", "ALLOWED_ORIGINS": WEB, "QA_SYNTHETIC_GENERATION": "true"}
     # Public browser build/runtime only receives publishable values.
     frontend_env = {k: v for k,v in env.items() if k not in {
         "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_KEY", "SUPABASE_JWT_SECRET",
@@ -490,6 +490,34 @@ def main():
                     response=requests.get(API+"/api/v1/files/",headers=headers,params={"job_id":projects[0][1]},timeout=20)
                     assert response.status_code==200 and any(x.get("name")=="Browser measured room.dxf" for x in response.json())
                     note("Close browser, new login, all three projects and generated file persist")
+                    page.goto(WEB+"/workspace",wait_until="domcontentloaded")
+                    page.get_by_role("button",name="New design",exact=True).click()
+                    prompt=page.get_by_placeholder("Describe a design, or type /reference IFC walls to search references",exact=True)
+                    prompt.fill("Original workspace synthetic QA drawing")
+                    with page.expect_response(lambda r:urlsplit(r.url).path=="/api/v1/chat/generate" and r.request.method=="POST",timeout=90000) as generation:
+                        prompt.press("Enter")
+                    response=generation.value
+                    assert response.status==200
+                    generated=response.json()
+                    assert generated["generation_mode"]=="synthetic_qa" and generated["compliance"] is None
+                    expect(page.get_by_role("img",name="Generated raster design preview",exact=True)).to_be_visible(timeout=60000)
+                    expect(page.locator(".workspace-canvas-footer")).not_to_contain_text("120 sqft")
+                    expect(page.locator(".workspace-canvas-footer")).to_contain_text("Compliance not established")
+                    page.get_by_role("button",name="Layers",exact=True).click()
+                    expect(page.get_by_label("Actual export layer inventory",exact=True)).to_be_visible(timeout=60000)
+                    expect(page.get_by_label("Actual export layer inventory",exact=True).get_by_text("A-WALL",exact=True)).to_be_visible()
+                    with page.expect_download(timeout=90000) as file_download:
+                        page.get_by_role("button",name="Export DXF",exact=True).click()
+                    parsed=ezdxf.readfile(str(file_download.value.path()))
+                    assert parsed.units==6 and len(parsed.modelspace().query("DIMENSION"))==2
+                    from app.services.qa_generation import QA_LAYERS
+                    assert set(QA_LAYERS).issubset({e.dxf.layer for e in parsed.modelspace()})
+                    page.reload(wait_until="domcontentloaded")
+                    history=requests.get(API+"/api/v1/chat/history/"+generated["session_id"],headers=headers,timeout=20)
+                    assert history.status_code==200
+                    assert any(m["id"]==generated["message_id"] and m["image_url"]==generated["image_url"] for m in history.json()["messages"])
+                    note("Original prompt, raster canvas, Layers tab and native DXF toolbar download use actual saved QA source; no false measurement or compliance claim")
+
                 browser.close()
     finally:
         for proc in reversed(processes):
