@@ -202,7 +202,7 @@ export async function deleteChatSession(sessionId: string, token: string) {
     return res.json();
 }
 
-export const downloadDxf = async (imageUrl: string, prompt?: string, token?: string) => {
+export const downloadDxf = async (imageUrl: string, prompt?: string, token?: string, messageId?:string) => {
     try {
         const headers: Record<string, string> = {
             'Content-Type': 'application/json',
@@ -214,7 +214,7 @@ export const downloadDxf = async (imageUrl: string, prompt?: string, token?: str
         const response = await fetch(`${getApiBaseUrl()}/api/v1/chat/dxf`, {
             method: 'POST',
             headers,
-            body: JSON.stringify({ image_url: imageUrl, prompt }),
+            body: JSON.stringify({ image_url: imageUrl, prompt, ...(messageId?{message_id:messageId}:{}) }),
         });
 
         if (!response.ok) {
@@ -247,7 +247,8 @@ export const downloadDesignFile = async (
     fileType: 'dxf' | 'dwg',
     prompt?: string,
     token?: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    messageId?:string
 ) => {
     const headers: Record<string, string> = {
         'Content-Type': 'application/json',
@@ -266,7 +267,7 @@ export const downloadDesignFile = async (
         response = await fetch(`${getApiBaseUrl()}/api/v1/chat/design-file`, {
             method: 'POST',
             headers,
-            body: JSON.stringify({ image_url: imageUrl, prompt, file_type: fileType }),
+            body: JSON.stringify({ image_url: imageUrl, prompt, file_type: fileType, ...(messageId?{message_id:messageId}:{}) }),
             signal: timeoutController.signal,
         });
     } catch (err) {
@@ -348,10 +349,16 @@ export async function transcribeAudio(audioBlob: Blob, token?: string): Promise<
 }
 
 
+export type ChatCadShape=({kind:"poly";points:[number,number][];closed:boolean}|{kind:"circle";center:[number,number];radius:number}|{kind:"text";point:[number,number];height:number;rotation:number;text:string}) & {handle?:string};
 export interface ChatDrawingEvidence {
     message_id: string;
-    mode: "synthetic_qa" | "raster_unverified";
-    layers: {name:string; entity_count:number}[];
+    mode: "synthetic_qa" | "raster_unverified" | "native_measured";
+    layers: {name:string; entity_count:number; shapes?:ChatCadShape[]}[];
+    bounds?:[number,number,number,number];
+    file_id?:string;
+    source_sha256?:string;
+    insunits?:number;
+    geometry?:{exterior_width_m:number;exterior_length_m:number;wall_thickness_m:number;interior_clear_area_m2:number;openings:{kind:string;side:string;offset_m:number;clear_width_m:number}[]};
     engineering_accuracy_verified: false;
     limitations: string;
 }
