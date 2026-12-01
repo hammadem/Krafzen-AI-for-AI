@@ -5,11 +5,12 @@ import Link from "next/link";
 import { FileDown, Loader2 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import {
-    createProjectExport, getProjectFiles, getAllProjects,
+    createProjectExport, getAllFiles, getAllJobs, getAllProjects,
 } from "@/lib/api/api";
 
-type Project = { id: string; title?: string | null; input_text?: string | null };
-type Drawing = { id: string; job_id: string; version?: number; name?: string | null; file_type: string; archived_at?: string | null };
+type Project = { id: string; input_text?: string | null };
+type Job = { id: string };
+type Drawing = { id: string; name?: string | null; file_type: string; archived_at?: string | null };
 
 function records<T>(value: unknown): T[] {
     if (Array.isArray(value)) return value as T[];
@@ -26,6 +27,8 @@ export default function NewExportForm({ onCreated }: { onCreated: () => void }) 
     const { user } = useAuth();
     const [projects, setProjects] = useState<Project[]>([]);
     const [projectId, setProjectId] = useState("");
+    const [jobs, setJobs] = useState<Job[]>([]);
+    const [jobId, setJobId] = useState("");
     const [files, setFiles] = useState<Drawing[]>([]);
     const [fileId, setFileId] = useState("");
     const [format, setFormat] = useState<"dxf" | "dwg">("dxf");
@@ -52,8 +55,7 @@ export default function NewExportForm({ onCreated }: { onCreated: () => void }) 
             }
             if (live) {
                 setProjects(all);
-                const requested=new URLSearchParams(window.location.search).get("project");
-                setProjectId(all.some(p=>p.id===requested)?requested!:all.length===1?all[0].id:"");
+                setProjectId(all[0]?.id || "");
             }
         }
         void loadProjects().catch((cause: unknown) => {
@@ -64,33 +66,49 @@ export default function NewExportForm({ onCreated }: { onCreated: () => void }) 
     }, [user?.access_token, user?.userId]);
 
     useEffect(() => {
-        setFiles([]); setFileId("");
+        setJobs([]); setJobId("");
         if (!projectId || !user?.access_token) return;
         let live = true;
+        async function loadJobs() {
+            const res = await getAllJobs(user, projectId);
+            if (!res.ok) throw new Error(res.error?.message || "Project jobs unavailable");
+            const all = records<Job>(res.data);
+            if (live) { setJobs(all); setJobId(all[0]?.id || ""); }
+        }
+        void loadJobs().catch((cause: unknown) => {
+            if (live) setError(cause instanceof Error ? cause.message : "Jobs unavailable");
+        });
+        return () => { live = false; };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [user?.access_token, projectId]);
+
+    useEffect(() => {
+        setFiles([]); setFileId("");
+        if (!jobId || !user?.access_token) return;
+        let live = true;
         async function loadFiles() {
-            const res = await getProjectFiles(user, projectId);
-            if (!res.ok) throw new Error(res.error?.message || "Project drawings unavailable");
+            const res = await getAllFiles(user, jobId);
+            if (!res.ok) throw new Error(res.error?.message || "Job file list unavailable");
             const drawings = records<Drawing>(res.data).filter(
                 (file) => file.file_type?.toLowerCase() === "dxf" && !file.archived_at
             );
-            if (live) { const requested=new URLSearchParams(window.location.search).get("file");setFiles(drawings); setFileId(drawings.some(f=>f.id===requested)?requested!:drawings.length===1?drawings[0].id:""); }
+            if (live) { setFiles(drawings); setFileId(drawings[0]?.id || ""); }
         }
         void loadFiles().catch((cause: unknown) => {
             if (live) setError(cause instanceof Error ? cause.message : "Drawing list unavailable");
         });
         return () => { live = false; };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [user?.access_token, projectId]);
+    }, [user?.access_token, jobId]);
 
     const create = async () => {
-        const source=files.find(f=>f.id===fileId);
-        if (!user?.access_token || !projectId || !source?.job_id || creating) return;
+        if (!user?.access_token || !projectId || !jobId || !fileId || creating) return;
         setCreating(true);
         setError(null); setNotice(null);
         try {
             const response = await createProjectExport(user, {
                 project_id: projectId,
-                source_job_id: source.job_id,
+                source_job_id: jobId,
                 format,
                 idempotency_key: crypto.randomUUID(),
                 metadata: { source_file_id: fileId },
@@ -108,9 +126,9 @@ export default function NewExportForm({ onCreated }: { onCreated: () => void }) 
     return (
         <section className="w-full max-w-5xl rounded-xl border border-white/10 p-5 space-y-4">
             <div>
-                <h2 className="text-lg font-semibold">Export a project drawing</h2>
+                <h2 className="text-lg font-semibold">Export an imported CAD drawing</h2>
                 <p className="text-sm text-slate-400 mt-1">
-                    Uses the selected native or scanned DXF directly, preserving its modelspace, layers and declared units.
+                    Uses the selected scanned DXF directly, preserving its modelspace, layers and declared units.
                     DWG requires an available native converter (LibreDWG or authorized ODA); no format renaming is used.
                 </p>
             </div>
@@ -125,32 +143,40 @@ export default function NewExportForm({ onCreated }: { onCreated: () => void }) 
                     <div className="grid gap-3 sm:grid-cols-2">
                         <label className="text-sm">Project
                             <select aria-label="Export source project" value={projectId}
-                                disabled={creating} onChange={(event) => {const next=event.target.value;if(next===projectId)return;setProjectId(next);setFiles([]);setFileId("");}}
+                                onChange={(event) => setProjectId(event.target.value)}
                                 className="mt-1 block w-full p-2 rounded bg-slate-900 border border-white/20">
-                                <option value="">{projects.length?"Choose a project":"No projects"}</option>
-                                {projects.map((p) => <option key={p.id} value={p.id}>{p.title || p.input_text || "Untitled project"}</option>)}
+                                {projects.length === 0 && <option value="">No projects</option>}
+                                {projects.map((p) => <option key={p.id} value={p.id}>{p.input_text || p.id}</option>)}
+                            </select>
+                        </label>
+                        <label className="text-sm">Import job
+                            <select aria-label="Export source job" value={jobId}
+                                onChange={(event) => setJobId(event.target.value)}
+                                className="mt-1 block w-full p-2 rounded bg-slate-900 border border-white/20">
+                                {jobs.length === 0 && <option value="">No jobs</option>}
+                                {jobs.map((job) => <option key={job.id} value={job.id}>{job.id.slice(0, 8)}</option>)}
                             </select>
                         </label>
                         <label className="text-sm">Source DXF drawing
                             <select aria-label="Export source drawing" value={fileId}
                                 onChange={(event) => setFileId(event.target.value)}
                                 className="mt-1 block w-full p-2 rounded bg-slate-900 border border-white/20">
-                                <option value="">{files.length?"Choose a drawing":"No DXF in selected project"}</option>
-                                {files.map((f) => <option key={f.id} value={f.id}>{f.name || "Untitled drawing"} · v{f.version||1}</option>)}
+                                {files.length === 0 && <option value="">No DXF in selected job</option>}
+                                {files.map((f) => <option key={f.id} value={f.id}>{f.name || f.id}</option>)}
                             </select>
                         </label>
                         <label className="text-sm">Output format
                             <select aria-label="CAD export format" value={format}
                                 onChange={(event) => setFormat(event.target.value as "dxf" | "dwg")}
                                 className="mt-1 block w-full p-2 rounded bg-slate-900 border border-white/20">
-                                <option value="dxf">DXF — original drawing geometry</option>
+                                <option value="dxf">DXF — original verified geometry</option>
                                 <option value="dwg">DWG — native conversion required</option>
                             </select>
                         </label>
                     </div>
                     {files.length === 0 && (
-                        <p className="text-sm text-slate-400">No DXF in this project. Add a drawing through{" "}
-                            <Link href={"/workspace/imports"+(projectId?"?project="+encodeURIComponent(projectId):"")} className="underline">Imports</Link>.</p>
+                        <p className="text-sm text-slate-400">No imported DXF in this job. Upload one through{" "}
+                            <Link href="/workspace/imports" className="underline">Imports</Link>.</p>
                     )}
                     <button type="button" disabled={!fileId || creating}
                         onClick={() => void create()}
