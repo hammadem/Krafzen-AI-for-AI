@@ -1,9 +1,11 @@
 """Real IFC4 spatial concept from a validated native layout.
 
-Only measured clear room volumes are authored. No fabricated wall heights,
-door heights, structural elements or native RVT compatibility is claimed.
+Measured spaces, optional nonstructural walls, and explicit structural/MEP concept geometry.
+No engineered sizing, load/flow calculation or native RVT compatibility is claimed.
 """
 from math import isfinite
+from collections import Counter
+from app.services.ifc_component_authoring import validate_components, author_components
 from pydantic import BaseModel, ConfigDict, Field
 from app.services.parametric_layout_service import LayoutSpec, build_layout_dxf
 
@@ -14,7 +16,7 @@ class WallModelOptions(BaseModel):
     window_height_m: float|None=Field(default=None,ge=.3,le=20,allow_inf_nan=False)
 
 
-def build_space_ifc(raw_spec, height_m, wall_options=None):
+def build_space_ifc(raw_spec, height_m, wall_options=None, component_specs=None):
     import ifcopenshell
     import ifcopenshell.guid
     if not isinstance(height_m,(int,float)) or isinstance(height_m,bool) or not isfinite(height_m) or not 1<=height_m<=20:
@@ -22,6 +24,7 @@ def build_space_ifc(raw_spec, height_m, wall_options=None):
     spec=LayoutSpec.model_validate(raw_spec)
     _,geometry=build_layout_dxf(spec.model_dump())
     options=WallModelOptions.model_validate(wall_options) if wall_options is not None else None
+    components=validate_components(component_specs)
     if options is not None:
         kinds={o.kind for room in spec.rooms for o in room.openings}
         if "door" in kinds and (options.door_height_m is None or options.door_height_m>=height_m):
@@ -100,13 +103,23 @@ def build_space_ifc(raw_spec, height_m, wall_options=None):
                     f.create_entity("IfcRelVoidsElement",GlobalId=guid(),RelatingBuildingElement=wall,RelatedOpeningElement=opening_entity)
                     voids.append(opening_entity)
     aggregate(storey,spaces)
-    if walls:
-        f.create_entity("IfcRelContainedInSpatialStructure",GlobalId=guid(),RelatedElements=walls,RelatingStructure=storey)
+    component_products=author_components(f,storey,body,components,guid,point,axis,placement,rectangle_solid)
+    if walls or component_products:
+        f.create_entity("IfcRelContainedInSpatialStructure",GlobalId=guid(),RelatedElements=walls+component_products,RelatingStructure=storey)
     raw=f.to_string().encode("utf-8")
     reopened=ifcopenshell.file.from_string(raw.decode())
     if len(reopened.by_type("IfcSpace"))!=len(spaces) or len(reopened.by_type("IfcWall"))!=len(walls) or len(reopened.by_type("IfcOpeningElement"))!=len(voids):
         raise RuntimeError("IFC round trip failed")
+    component_counts=dict(sorted(Counter(e.is_a() for e in component_products).items()))
+    if any(len(reopened.by_type(kind))!=count for kind,count in component_counts.items()):
+        raise RuntimeError("IFC component round trip failed")
+    limitations=("Single-storey concept spaces, nonstructural wall solids and opening voids; shared walls retain two leaves. No door leaves, window frames or site/compliance verification." if options is not None else "Single-storey clear-space volumes; no walls, doors, windows, site survey or compliance verification.")
+    if components:
+        limitations+=" Explicitly placed structural boxes and straight hollow MEP segments only. No load-bearing design, materials, reinforcement, fittings, system connectivity, flow or capacity calculations, automatic clash clearance or construction approval."
+    else:
+        limitations+=" No structural or MEP model."
     return raw,{"type":"ifc","generation_method":"parametric_space_ifc_v1","schema":"IFC4","space_count":len(spaces),
                 "clear_height_m":height_m,"wall_count":len(walls),"opening_void_count":len(voids),"wall_options":options.model_dump() if options else None,"units":"metres","spec_sha256":geometry["spec_sha256"],
                 "engineering_accuracy_verified":False,"requires_professional_review":True,
-                "limitations":("Single-storey concept spaces, nonstructural wall solids and opening voids; shared walls retain two leaves. No door leaves, window frames, structural/MEP, site or compliance verification." if options is not None else "Single-storey clear-space volumes only; no walls, doors, windows, structural or MEP model, site survey, or compliance verification.")}
+                "component_count":len(components),"component_counts":component_counts,
+                "component_specs":[c.model_dump(exclude_none=True) for c in components],"limitations":limitations}
