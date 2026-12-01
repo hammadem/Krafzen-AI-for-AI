@@ -119,6 +119,112 @@
       "accepted": 0,
       "production_approved": false,
       "scope": "Original synthetic crops and original reopened native DXF fixture rendering. Strict unknown-false-accept calibration gate did not pass; no runtime promotion."
+    },
+    {
+      "model": "llm_constrained_pointer",
+      "source_revision": "6630e507cdae001827e6aff694a1122bdfbeded1",
+      "training_rows": 422,
+      "development_rows": 80,
+      "heldout": {
+        "correct": 10,
+        "total": 24
+      },
+      "external": {
+        "correct": 17,
+        "total": 50
+      },
+      "synthetic": {
+        "correct": 22,
+        "total": 72
+      },
+      "production_approved": false,
+      "source_sha256": "3271a4cca3b16bd8d4f3f14f7ed60078170e5634f75a400a4887dbfe5cf7c268",
+      "scope": "Constrained evidence selection remained poor, 29 wrong acceptances on 50 external rows. Offline only.",
+      "workflow_run": "https://github.com/hammadem/Krafzen-AI-for-AI/actions/runs/46727465956",
+      "artifact": "https://github.com/hammadem/Krafzen-AI-for-AI/actions/runs/46727465956/artifacts/15531766719",
+      "artifact_retention_days": 14
+    },
+    {
+      "model": "swiss_room_context_rf",
+      "source_revision": "a50276edf7eea0e4c2871e1d40eead386d6e9b14",
+      "training_rows": 3872,
+      "development_rows": 2805,
+      "holdout": {
+        "correct": 2969,
+        "total": 3022
+      },
+      "accepted_holdout": {
+        "correct": 2876,
+        "total": 2896
+      },
+      "holdout_macro_f1": 0.9638120232259082,
+      "source_sha256": "382e528fae3220b7747f4e6bc7d79261fee1b5d4d7902f18c548c0e6f22ef80a",
+      "production_approved": false,
+      "scope": "Real Swiss Dwellings CC BY 4.0 polygons and declared fixture context. 127 held-out buildings in same source; living-room accepted 132/141, not all classes meet 98% target. Not raw drawing inference.",
+      "workflow_run": "https://github.com/hammadem/Krafzen-AI-for-AI/actions/runs/46728529442",
+      "artifact": "https://github.com/hammadem/Krafzen-AI-for-AI/actions/runs/46728529442/artifacts/15532632784",
+      "artifact_retention_days": 14
+    },
+    {
+      "model": "cad_symbol_cnn_v2",
+      "source_revision": "4fc89dca508c5fc4fcc690aa5f527cfa88f94511",
+      "training_rows": 4550,
+      "development_rows": 945,
+      "holdout": {
+        "correct": 962,
+        "total": 980
+      },
+      "dxf_transfer": {
+        "correct": 242,
+        "total": 245
+      },
+      "accepted_holdout": {
+        "correct": 748,
+        "total": 749
+      },
+      "accepted_external": {
+        "correct": 192,
+        "total": 193
+      },
+      "gate_met": false,
+      "production_approved": false,
+      "scope": "Synthetic crops and native generated DXF line fixtures; one unknown false acceptance per test and transfer set. No raw field drawings.",
+      "workflow_run": "https://github.com/hammadem/Krafzen-AI-for-AI/actions/runs/46729401703",
+      "artifact": "https://github.com/hammadem/Krafzen-AI-for-AI/actions/runs/46729401703/artifacts/15532163346",
+      "artifact_retention_days": 14
+    },
+    {
+      "model": "ifc_bench_complexity_router",
+      "source_revision": "87077e968455bf224d70410300f1b957e69b8b54",
+      "training_rows": 278,
+      "development_rows": 209,
+      "holdout": {
+        "correct": 185,
+        "total": 269
+      },
+      "holdout_macro_f1": 0.5779927333774478,
+      "source_sha256": "8f08f5d04834a79310eb7de81f2d6812e74d53a01363affdb815bf86dfc4dbf4",
+      "production_approved": false,
+      "scope": "Pinned IFC-Bench v2; 756 license-filtered QAs, 14 actual models, 145512819 bytes. Complexity class only, not answer correctness. Source count baseline supported 2/508 source-backed questions, both correct, 506 unsupported.",
+      "workflow_run": "https://github.com/hammadem/Krafzen-AI-for-AI/actions/runs/46732276358",
+      "artifact": "https://github.com/hammadem/Krafzen-AI-for-AI/actions/runs/46732276358/artifacts/15533706638",
+      "artifact_retention_days": 14
+    },
+    {
+      "model": "engineering_task_router_solver_corpus",
+      "source_revision": "02afefdb77d2a05aac37d455fb2f12cfddc039b7",
+      "training_rows": 480,
+      "development_rows": 198,
+      "holdout": {
+        "correct": 320,
+        "total": 320
+      },
+      "source_sha256": "3973f9403ddd63839a8864c8b39e267aa68df4988ae1477c3f6aabcc5c2cb939",
+      "production_approved": false,
+      "scope": "Synthetic held-out wording/numeric intent routing, zero false accepts on 40 unknown rows. Independent numerical checks 2356/2356 across 868 generated cases, 760/760 held-out. No general engineering approval or end-to-end natural-language parsing.",
+      "workflow_run": "https://github.com/hammadem/Krafzen-AI-for-AI/actions/runs/46733771976",
+      "artifact": "https://github.com/hammadem/Krafzen-AI-for-AI/actions/runs/46733771976/artifacts/15534980536",
+      "artifact_retention_days": 14
     }
   ],
   "scope": "Immutable verified training-run observations. Different benchmarks and populations must not be averaged. Runtime approval is task-scoped and separate."
