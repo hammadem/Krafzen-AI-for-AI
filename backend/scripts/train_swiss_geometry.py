@@ -17,7 +17,44 @@ def digest(path):
     if h.hexdigest()!=MD5:raise ValueError("Published archive checksum mismatch")
     return s.hexdigest()
 
-def collect(path):
+def shape_features(geom):
+    """Rotation/translation-invariant geometry descriptors; no locations."""
+    area,perimeter=geom.area,geom.length
+    rect=geom.minimum_rotated_rectangle
+    corners=list(rect.exterior.coords)
+    sides=sorted(math.dist(corners[j][:2],corners[j+1][:2]) for j in range(4))
+    a,b=sides[0],sides[-1]
+    if min(a,b,area,perimeter)<=0 or max(a,b)>1000:
+        raise ValueError("Degenerate or unbounded shape")
+    base=[round(area,4),round(perimeter,4),round(a,4),round(b,4),round(a/b,4),
+          round(area/(a*b),4),round(4*math.pi*area/(perimeter*perimeter),4)]
+    hull=geom.convex_hull
+    parts=list(geom.geoms) if geom.geom_type=="MultiPolygon" else [geom]
+    rings=[p.exterior for p in parts]+[r for p in parts for r in p.interiors]
+    edges=[];angles=[];holes=0
+    for p in parts:
+        holes+=len(p.interiors)
+    for ring in rings:
+        points=list(ring.coords)
+        if len(points)<4 or len(points)>20000:
+            raise ValueError("Invalid or over-budget ring")
+        vectors=[(points[i+1][0]-points[i][0],points[i+1][1]-points[i][1]) for i in range(len(points)-1)]
+        lengths=[math.hypot(x,y) for x,y in vectors]
+        edges.extend(v for v in lengths if v>1e-9)
+        for i,(x,y) in enumerate(vectors):
+            j=(i+1)%len(vectors);u,v=vectors[j]
+            if min(lengths[i],lengths[j])>1e-9:
+                angles.append(abs((x*u+y*v)/(lengths[i]*lengths[j])))
+    if not edges or not angles or hull.area<=0 or hull.length<=0:
+        raise ValueError("Invalid boundary")
+    edges.sort();n=len(edges)
+    extra=[len(parts),holes,n,area/hull.area,hull.length/perimeter,
+           edges[0]/b,edges[n//2]/b,edges[-1]/b,
+           sum(x<.15 for x in angles)/len(angles),sum(x>.98 for x in angles)/len(angles),
+           max(p.area for p in parts)/area]
+    return base+[round(float(x),6) for x in extra]
+
+def collect(path, enhanced=False):
     from shapely import wkt
     source_hash=digest(path)
     groups={};seen=set();counts={};invalid=0
@@ -50,8 +87,10 @@ def collect(path):
                     if a<=0 or b<=0:continue
                     features=[round(area,4),round(perimeter,4),round(a,4),round(b,4),round(a/b,4),
                         round(area/(a*b),4),round(4*math.pi*area/(perimeter*perimeter),4)]
+                    if enhanced:
+                        features=shape_features(geom)
                     # Remove identical normalized shape-feature duplicates across splits.
-                    identity=hashlib.sha256(json.dumps(features).encode()).hexdigest()
+                    identity=hashlib.sha256(json.dumps(features[:7]).encode()).hexdigest()
                     if identity in seen:continue
                     seen.add(identity);counts[key]=counts.get(key,0)+1
                     groups.setdefault(group,[]).append({"split":split,"label":label,"features":features,"group":group})
