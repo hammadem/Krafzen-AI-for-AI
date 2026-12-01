@@ -103,7 +103,7 @@ async def create_ada_measurement_assessment(
         ) from exc
     if not response or not response.data:
         raise HTTPException(status_code=503, detail="Assessment was not saved")
-    return await saved_with_activity(user,response.data[0],action="compliance.assessment_created",entity_type="compliance_assessment",file_id=response.data[0].get("source_file_id"),metadata={"assessment_family":"ada","review_status":response.data[0]["review_status"]})
+    return await saved_with_activity(user,response.data[0],action="compliance.assessment_created",entity_type="compliance_assessment",file_id=response.data[0].get("source_file_id"),metadata={"assessment_family":"ada","review_status":"pending_qualified_review"})
 
 
 @router.get("/projects/{project_id}/ada-measurements")
@@ -234,7 +234,7 @@ async def create_building_code_measurement_assessment(
         raise HTTPException(status_code=503, detail="Code assessment could not be saved") from exc
     if not response or not response.data:
         raise HTTPException(status_code=503, detail="Code assessment was not persisted")
-    return await saved_with_activity(user,response.data[0],action="compliance.assessment_created",entity_type="compliance_assessment",file_id=response.data[0].get("source_file_id"),metadata={"assessment_family":"building_code","review_status":response.data[0]["review_status"]})
+    return await saved_with_activity(user,response.data[0],action="compliance.assessment_created",entity_type="compliance_assessment",file_id=response.data[0].get("source_file_id"),metadata={"assessment_family":"building_code","review_status":"pending_qualified_review"})
 
 
 @router.get("/assessments/{assessment_id}/report.pdf")
@@ -317,7 +317,7 @@ async def save_multidiscipline_assessment(body: MultidisciplineAssessment,user: 
         raise HTTPException(status_code=503,detail="Assessment could not be saved") from exc
     if not response or not response.data:
         raise HTTPException(status_code=503,detail="Assessment was not persisted")
-    return await saved_with_activity(user,response.data[0],action="compliance.assessment_created",entity_type="compliance_assessment",file_id=response.data[0].get("source_file_id"),metadata={"assessment_family":"multidiscipline","review_status":response.data[0]["review_status"]})
+    return await saved_with_activity(user,response.data[0],action="compliance.assessment_created",entity_type="compliance_assessment",file_id=response.data[0].get("source_file_id"),metadata={"assessment_family":"multidiscipline","review_status":"pending_qualified_review"})
 
 
 class ReviewDeclaration(BaseModel):
