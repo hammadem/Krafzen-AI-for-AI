@@ -1188,6 +1188,14 @@ export default function WorkspaceLayout() {
               <p className="text-xs text-gray-400">Measured CAD in this workspace: <code>room Kitchen width 12 ft length 10 ft wall 200 mm; door south at 1 m width 900 mm</code>. Select the saved drawing and type <code>/edit set width to 6 m</code> to save a revision.</p>
               <p className="text-xs text-gray-400">Ask about a file already saved in this project: <code>/drawing inspect "plan.dxf"</code> or <code>/model count IfcWall in "model.ifc"</code>. Use the exact filename; answers cite the stored source and its revision.</p>
               <p className="text-xs text-gray-400">Open an existing imported DXF: <code>/open "plan.dxf"</code>. Add a note: <code>/entity text "Review required" at 1 1 height 0.2 drawing units layer "NOTES"</code>. The original file stays unchanged.</p>
+              <details className="text-xs text-gray-400">
+                <summary className="cursor-pointer">More native drawing commands (explicit drawing units)</summary>
+                <p><code>/entity rectangle from 0 0 to 4 3 drawing units layer "GEOMETRY"</code></p>
+                <p><code>/entity arc at 2 2 radius 1 from 45 to 135 degrees drawing units layer "ARCS"</code></p>
+                <p><code>/entity polyline closed from 0 0 to 3 0 to 1 2 drawing units layer "GEOMETRY"</code></p>
+                <p>Select a line handle before using <code>/entity offset line HANDLE by 0.5 drawing units</code> or <code>/entity set line HANDLE from 0 0 to 5 0 drawing units</code>. Positive offset is left of the directed line.</p>
+                <p>Select a text handle before using <code>/entity replace text HANDLE with "Revised"</code>. These operations create new saved revisions and do not certify engineering accuracy.</p>
+              </details>
               <p className="text-xs text-gray-400">Multi-room CAD: <code>layout Office; room A at x 0 m y 0 m width 5 m length 4 m wall 200 mm; room B at x 5 m y 0 m width 4 m length 4 m wall 200 mm</code>. Select the layout and enter <code>/ifc height 2.8 m</code> to save an IFC model in BIM Models.</p>
               <div className="workspace-param-label">Raster conversion format</div>
               <div className="workspace-seg" role="group" aria-label="Raster conversion format">
