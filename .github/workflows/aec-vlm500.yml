@@ -1,0 +1,31 @@
+name: 500M multimodal annotated floorplan training
+on:
+  pull_request:
+    branches: ['fix/**']
+    paths: ['backend/scripts/train_aec_vlm500.py','.github/workflows/aec-vlm500.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      HF_HUB_DISABLE_TELEMETRY: '1'
+      OMP_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: |
+          pip install --index-url https://download.pytorch.org/whl/cpu torch==2.6.0 torchvision==0.21.0
+          pip install transformers==4.52.4 peft==0.15.2 datasets==3.6.0 huggingface-hub==0.32.4 pillow==11.3.0
+      - run: python backend/scripts/train_aec_vlm500.py --output-dir /tmp/aec-vlm500
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: aec-vlm500-annotated-drawing-evidence
+          path: /tmp/aec-vlm500/
+          retention-days: 14
+          if-no-files-found: error
