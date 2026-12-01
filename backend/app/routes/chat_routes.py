@@ -68,12 +68,32 @@ async def _convert_chat_image(image_url: str) -> str:
     return await local_dxf_service.convert_to_dxf(image_url)
 
 
+async def _source_bound_chat_dxf(request,user):
+    if not request.message_id:
+        return await _convert_chat_image(request.image_url)
+    from app.services.chat_native_cad import owned_message,native_source
+    context,row=await owned_message(request.message_id,user)
+    if row["image_url"]!=request.image_url:
+        raise HTTPException(status_code=409,detail="Selected drawing does not match saved message")
+    source=await native_source(context,row,user)
+    if source is None:
+        return await _convert_chat_image(request.image_url)
+    fd,path=tempfile.mkstemp(prefix="native-chat-",suffix=".dxf")
+    try:
+        with os.fdopen(fd,"wb") as stream:
+            stream.write(source[1])
+        return path
+    except Exception:
+        _safe_unlink(path)
+        raise
+
+
 class SuggestionDecisionRequest(BaseModel):
     decision: Literal["accepted", "rejected"]
 
 
 @router.post("/chat/dxf")
-async def generate_dxf(request: DxfRequest, user_data: dict = Depends(require_auth)):
+async def generate_dxf(request: DxfRequest, background: BackgroundTasks, user_data: dict = Depends(require_auth)):
     """
     Generates a DXF file from an image URL.
     Uses External Service (Api2Convert) for high-fidelity Raster-to-Vector conversion.
@@ -88,13 +108,15 @@ async def generate_dxf(request: DxfRequest, user_data: dict = Depends(require_au
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         logger.info("Requesting Local DXF Conversion (Potrace)...")
-        file_path = await _convert_chat_image(request.image_url)
+        file_path = await _source_bound_chat_dxf(request,user_data)
 
         # Check and Return
         if not os.path.exists(file_path):
              raise HTTPException(status_code=500, detail="Failed to retrieve DXF file from external provider")
 
+        background.add_task(_safe_unlink,file_path)
         return FileResponse(
+            background=background,
             path=file_path, 
             filename=os.path.basename(file_path),
             media_type='application/dxf'
@@ -154,7 +176,7 @@ async def generate_design_file(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
         logger.info("Generating DXF from image (local Potrace)...")
-        dxf_path = await _convert_chat_image(request.image_url)
+        dxf_path = await _source_bound_chat_dxf(request,user_data)
         if not os.path.exists(dxf_path):
             raise HTTPException(status_code=500, detail="Failed to generate DXF")
 
@@ -212,7 +234,9 @@ async def generate_chat_response(request: ChatRequest, user_data: dict = Depends
     synthetic_qa = qa_generation_allowed(settings)
     if settings.QA_SYNTHETIC_GENERATION and not synthetic_qa:
         raise HTTPException(status_code=503, detail="Synthetic QA generation requires the isolated QA database")
-    generation_mode = QA_GENERATION_MODE if synthetic_qa else "live"
+    from app.services.chat_native_cad import command_kind, create_chat_native
+    native_kind,native_command=command_kind(request.message)
+    generation_mode = "native_measured" if native_kind else QA_GENERATION_MODE if synthetic_qa else "live"
 
     # 1. Check Request Balance
     balance_info = await subscription_service.check_request_balance(user_id)
@@ -287,7 +311,12 @@ async def generate_chat_response(request: ChatRequest, user_data: dict = Depends
         # For now, we are keeping the logic similar to before, focusing on the current message + potential previous image
         
         generation_stage = "prompt_enhancement"
-        if synthetic_qa:
+        if native_kind:
+            if not session_project_id:
+                raise HTTPException(status_code=503,detail="Native CAD project persistence unavailable")
+            generation_stage="native_measured_cad"
+            cad_dsl,native_preview=await create_chat_native(native_kind,native_command,session_id,session_project_id,user_data,request.previous_image_url)
+        elif synthetic_qa:
             cad_dsl = QA_NOTICE
         else:
             if not cadllm_service:
@@ -319,13 +348,15 @@ async def generate_chat_response(request: ChatRequest, user_data: dict = Depends
 
         compliance_payload: dict[str, Any] | None = None
         run_compliance = (
-            not synthetic_qa
+            not native_kind and not synthetic_qa
             and settings.COMPLIANCE_US_IRC_ENABLED
             and request.jurisdiction == "US_IRC_BASELINE"
             and gemini_service is not None
         )
 
-        if synthetic_qa:
+        if native_kind:
+            image_url=native_preview
+        elif synthetic_qa:
             generation_stage = "synthetic_qa_fixture"
             image_url = await run_in_threadpool(synthetic_floor_plan)
         elif run_compliance:
@@ -436,6 +467,8 @@ async def generate_chat_response(request: ChatRequest, user_data: dict = Depends
             compliance=compliance_payload,
         )
         message_id = assistant_msg.get("id") if assistant_msg else None
+        if native_kind and not message_id:
+            raise HTTPException(status_code=503,detail="Native drawing saved but chat persistence failed; reopen project files")
         # 5b. Project persistence bridge — link a project on first successful generate.
         # Uses the real user prompt as input_text; reuses existing project on repeat generates.
         try:
@@ -693,18 +726,22 @@ async def create_chat_session(request: CreateSessionRequest, user_data: dict = D
 @router.get("/chat/message/{message_id}/drawing-evidence")
 async def chat_drawing_evidence(message_id: UUID, user_data: dict = Depends(require_auth)):
     """Read the actual saved assistant source, not user-supplied drawing metadata."""
-    from app.db.supabase_client import db
-    context = await chat_history_service.get_assistant_message_context(str(message_id), user_data["user_id"])
-    if not context:
-        raise HTTPException(status_code=404, detail="Saved drawing not found")
-    result = await run_in_threadpool(lambda: db.table("chat_messages").select("id,session_id,image_url,content")
-        .eq("id",str(message_id)).eq("session_id",context["session_id"]).limit(1).execute())
-    rows = result.data or []
-    if not rows or not rows[0].get("image_url"):
-        raise HTTPException(status_code=404,detail="Saved drawing not found")
-    row=rows[0]
+    from app.services.chat_native_cad import owned_message,native_source
+    context,row=await owned_message(message_id,user_data)
     evidence={"message_id":str(message_id),"mode":"raster_unverified","layers":[],
               "engineering_accuracy_verified":False,"limitations":"Raster preview only. No independently measured dimensions or semantic CAD layers."}
+    native=await native_source(context,row,user_data)
+    if native is not None:
+        from app.services.dxf_layer_viewer import inspect_drawing
+        source,raw=native
+        report=await run_in_threadpool(inspect_drawing,raw)
+        meta=source["import_metadata"]
+        return {**evidence,"mode":"native_measured","file_id":str(source["id"]),
+                "source_sha256":report["source_sha256"],"layers":[{"name":layer["name"],
+                "entity_count":sum(layer["counts"].values()),"shapes":layer["shapes"]} for layer in report["layers"]],
+                "bounds":report["bounds"],"insunits":report["insunits"],"geometry":{
+                  k:meta[k] for k in ("exterior_width_m","exterior_length_m","wall_thickness_m","interior_clear_area_m2","openings")},
+                "limitations":report["limitations"]+" Concept geometry requires professional review."}
     if not qa_generation_allowed(settings) or row.get("content")!=QA_NOTICE:
         return evidence
     expected=await run_in_threadpool(synthetic_floor_plan)
