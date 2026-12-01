@@ -630,7 +630,7 @@ def main():
         check(client.patch(base+"/reviews/redlines/"+red,headers=headers,json={"status":"resolved"}))
         note("A","Saved redline, reopened and resolved")
         engineering_events=check(client.get(base+"/dashboard/activity",headers=headers,params={"project_id":p,"limit":100})).json()["events"]
-        assert any(e["action"]=="redline.created" and e["entity_id"]==red and e["actor_user_id"]==uid for e in engineering_events)
+        assert any(e["action"]=="redline.created" and e["entity_id"]==red and e["actor_user_id"]==inspection["created_by"] for e in engineering_events)
         assert any(e["action"]=="redline.status_changed" and e["entity_id"]==red and e["metadata"]["previous_status"]=="open" and e["metadata"]["updated_status"]=="resolved" for e in engineering_events)
         assert any(e["action"]=="field.status_changed" and e["entity_id"]==inspection_id and e["metadata"]["updated_status"]=="verified" for e in engineering_events)
         assert any(e["action"]=="field.note_created" and e["entity_id"]==note_data["id"] for e in engineering_events)
