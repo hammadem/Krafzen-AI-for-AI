@@ -1,0 +1,125 @@
+{
+  "rounds": [
+    {
+      "model": "free_text_numeric_128",
+      "source_revision": "1653409fc29d0c9b44c189ec9f34ffd5706c1e81",
+      "workflow_run": "https://github.com/hammadem/Krafzen-AI-for-AI/actions/runs/46723655340",
+      "artifact": "https://github.com/hammadem/Krafzen-AI-for-AI/actions/runs/46723655340/artifacts/15529686512",
+      "artifact_retention_days": 7,
+      "training_rows": 165,
+      "optimizer_steps": 128,
+      "heldout": {
+        "correct": 8,
+        "total": 8
+      },
+      "external": {
+        "correct": 13,
+        "total": 19
+      },
+      "abstention": {
+        "correct": 0,
+        "total": 6
+      },
+      "production_approved": false,
+      "source_sha256": "ed41297752ad05a310199b83edc651a9e69093fd6655f994d17fb49e03a34337",
+      "scope": "Known count regression improved, but missing evidence always incorrectly answered."
+    },
+    {
+      "model": "free_text_curriculum_512",
+      "source_revision": "3836e80049c578749d5c16a23e6573afa679b030",
+      "workflow_run": "https://github.com/hammadem/Krafzen-AI-for-AI/actions/runs/46724753674",
+      "artifact": "https://github.com/hammadem/Krafzen-AI-for-AI/actions/runs/46724753674/artifacts/15530581291",
+      "artifact_retention_days": 14,
+      "training_rows": 357,
+      "optimizer_steps": 512,
+      "selected_step": 128,
+      "development": {
+        "correct": 34,
+        "total": 36
+      },
+      "heldout": {
+        "correct": 8,
+        "total": 8
+      },
+      "external": {
+        "correct": 12,
+        "total": 19
+      },
+      "synthetic": {
+        "correct": 80,
+        "total": 96
+      },
+      "synthetic_known": {
+        "correct": 52,
+        "total": 64
+      },
+      "synthetic_missing": {
+        "correct": 28,
+        "total": 32
+      },
+      "legacy_abstention": {
+        "correct": 6,
+        "total": 6
+      },
+      "production_approved": false,
+      "source_sha256": "801d1cd4f73ae4f8e03d41df9636aa63fb84ce748956c47af00978d905c96a22",
+      "scope": "All four development checkpoints tied. Improved abstention, but external free-text answer accuracy regressed; retain offline only."
+    },
+    {
+      "model": "swiss_shape_context_v3",
+      "source_revision": "70176ec8ca2a9dc1ebabbbe3d45b72a3e66c27c5",
+      "workflow_run": "https://github.com/hammadem/Krafzen-AI-for-AI/actions/runs/46726544671",
+      "artifact": "https://github.com/hammadem/Krafzen-AI-for-AI/actions/runs/46726544671/artifacts/15533475195",
+      "artifact_retention_days": 14,
+      "training_rows": 8131,
+      "development_rows": 1905,
+      "holdout": {
+        "correct": 5877,
+        "total": 8140
+      },
+      "external": {
+        "correct": 63,
+        "total": 69
+      },
+      "holdout_macro_f1": 0.7185672137114496,
+      "external_macro_f1": 0.47095238095238096,
+      "accepted_holdout": {
+        "correct": 1992,
+        "total": 2268
+      },
+      "accepted_external": {
+        "correct": 48,
+        "total": 48
+      },
+      "selected_candidate": "baseline_rf",
+      "production_approved": false,
+      "source_sha256": "382e528fae3220b7747f4e6bc7d79261fee1b5d4d7902f18c548c0e6f22ef80a",
+      "scope": "Shape-only descriptors failed to improve development macro F1. Development-only threshold did not reach target precision on heldout buildings. 60/69 external examples are walls."
+    },
+    {
+      "model": "cad_symbol_cnn_v1",
+      "source_revision": "d3bd6c556071834b8206ada97ddfdb8ab56d0a60",
+      "workflow_run": "https://github.com/hammadem/Krafzen-AI-for-AI/actions/runs/46727875836",
+      "artifact": "https://github.com/hammadem/Krafzen-AI-for-AI/actions/runs/46727875836/artifacts/15531102441",
+      "artifact_retention_days": 14,
+      "training_rows": 2940,
+      "development_rows": 630,
+      "selected_epoch": 15,
+      "holdout": {
+        "correct": 803,
+        "total": 840
+      },
+      "dxf_transfer": {
+        "correct": 226,
+        "total": 245
+      },
+      "holdout_macro_f1": 0.9558715868170546,
+      "dxf_macro_f1": 0.9216944212366748,
+      "gate_met": false,
+      "accepted": 0,
+      "production_approved": false,
+      "scope": "Original synthetic crops and original reopened native DXF fixture rendering. Strict unknown-false-accept calibration gate did not pass; no runtime promotion."
+    }
+  ],
+  "scope": "Immutable verified training-run observations. Different benchmarks and populations must not be averaged. Runtime approval is task-scoped and separate."
+}

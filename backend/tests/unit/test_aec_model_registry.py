@@ -28,3 +28,14 @@ def test_registry_matches_real_artifacts():
     assert sum(c["total"] for c in independent["class_results"])==69
     assert sum(c["correct"] for c in independent["class_results"])==63
     assert models["offline_geometry_experiment"]["selected_candidate"]=="baseline_rf"
+
+
+def test_training_rounds_preserve_failed_gates_and_real_metrics():
+    rounds={r["model"]:r for r in model_registry()["training_rounds"]}
+    assert rounds["free_text_numeric_128"]["external"]=={"correct":13,"total":19}
+    assert rounds["free_text_curriculum_512"]["external"]=={"correct":12,"total":19}
+    assert rounds["free_text_curriculum_512"]["synthetic_missing"]=={"correct":28,"total":32}
+    assert rounds["swiss_shape_context_v3"]["accepted_holdout"]=={"correct":1992,"total":2268}
+    assert rounds["cad_symbol_cnn_v1"]["holdout"]=={"correct":803,"total":840}
+    assert rounds["cad_symbol_cnn_v1"]["gate_met"] is False
+    assert all(r["production_approved"] is False for r in rounds.values())
