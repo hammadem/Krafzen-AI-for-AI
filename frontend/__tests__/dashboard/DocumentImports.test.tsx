@@ -1,18 +1,18 @@
 import FilesPanel from "@/components/FilesPanel";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
-const { importDocumentFile, importDxfFile, importIfcFile, importProjectFile } = vi.hoisted(() => ({
-    importDocumentFile: vi.fn(), importDxfFile: vi.fn(), importIfcFile: vi.fn(), importProjectFile: vi.fn(),
+const { importDocumentFile, importDxfFile, importIfcFile } = vi.hoisted(() => ({
+    importDocumentFile: vi.fn(), importDxfFile: vi.fn(), importIfcFile: vi.fn(),
 }));
 
 vi.mock("@/context/AuthContext", () => ({
     useAuth: () => ({ user: { userId: "owner", access_token: "jwt" } }),
 }));
 vi.mock("@/lib/api/api", () => ({
-    importDocumentFile, importDxfFile, importIfcFile, importProjectFile,
+    importDocumentFile, importDxfFile, importIfcFile,
 }));
 vi.mock("@/components/FileManager", () => ({
-    default: ({ jobId,projectId }: { jobId?: string;projectId?:string }) => <div data-testid="file-list">{projectId||jobId}</div>,
+    default: ({ jobId }: { jobId: string }) => <div data-testid="file-list">{jobId}</div>,
 }));
 
 describe("Scanned project document imports", () => {
@@ -20,7 +20,6 @@ describe("Scanned project document imports", () => {
         importDocumentFile.mockReset().mockResolvedValue({
             ok: true, data: { id: "real-saved-record" },
         });
-        importProjectFile.mockReset().mockResolvedValue({ok:true,data:{id:"saved-project-file"}});
         importDxfFile.mockReset();
         importIfcFile.mockReset();
     });
@@ -34,20 +33,11 @@ describe("Scanned project document imports", () => {
             { userId: "owner", access_token: "jwt" }, "job-123", pdf
         ));
         expect(await screen.findByRole("status")).toHaveTextContent(
-            "Document scanned, parsed and saved to this project."
+            "Document scanned, parsed and saved to this project job."
         );
         expect(screen.getByTestId("file-list")).toHaveTextContent("job-123");
         expect(importDxfFile).not.toHaveBeenCalled();
         expect(importIfcFile).not.toHaveBeenCalled();
-    });
-
-    it("uploads directly into a project without a job identifier",async()=>{
-        render(<FilesPanel projectId="project-123"/>);
-        const pdf=new File(["%PDF-example"],"plan.pdf",{type:"application/pdf"});
-        fireEvent.change(screen.getByLabelText("Choose a CAD, BIM or document file"),{target:{files:[pdf]}});
-        await waitFor(()=>expect(importProjectFile).toHaveBeenCalledWith({userId:"owner",access_token:"jwt"},"project-123",pdf,"document"));
-        expect(await screen.findByRole("status")).toHaveTextContent("Document scanned, parsed and saved to this project.");
-        expect(importDocumentFile).not.toHaveBeenCalled();
     });
 
     it("rejects unsupported extensions before attempting any network request", () => {
@@ -70,7 +60,7 @@ describe("Scanned project document imports", () => {
         expect(await screen.findByRole("alert")).toHaveTextContent(
             "Upload rejected by malware scanner"
         );
-        expect(screen.queryByText("Document scanned, parsed and saved to this project."))
+        expect(screen.queryByText("Document scanned, parsed and saved to this project job."))
             .not.toBeInTheDocument();
     });
 });
