@@ -4,6 +4,9 @@ def test_registry_matches_real_artifacts():
     r=model_registry()
     assert r["reference_count"]==len(r["references"])>=13
     models={m["mode"]:m for m in r["models"]}
+    pointer=models["server_source_grounded_readonly"]
+    assert pointer["runtime_available"] is True and pointer["training_count"]==579
+    assert pointer["correct"]==pointer["evaluation_count"]==378
     assert models["server_advisory"]["correct"]==31
     assert models["browser_advisory"]["correct"]==206
     symbol=models["browser_advisory"]
