@@ -20,6 +20,7 @@ def model_registry():
     from app.services.ifc_evidence_pointer import load_verified_pointer
     load_verified_pointer()
     swiss=_read("swiss_geometry_experiment_evidence.json")
+    rounds=_read("aec_accuracy_rounds.json")["rounds"]
     dataset=_read("aec_dataset_register.json")
     reference=reference_register()
     return {
@@ -63,5 +64,6 @@ def model_registry():
              "workflow_run":swiss["workflow_run"],"artifact":swiss["artifact"],
              "artifact_retention_days":swiss["artifact_retention_days"],"source_sha256":swiss["source_archive_sha256"]},
         ],
+        "training_rounds":rounds,
         "scope":"Evidence of bounded training and reference processing, not professional verification. No customer data enters the public corpus."
     }
