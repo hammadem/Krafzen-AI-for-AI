@@ -34,3 +34,25 @@ def test_text_override_is_not_actual_measurement():
     assert result["dimensions"][0]["value_drawing_units"]==5
     assert result["dimensions"][0]["text_override"]=="999 m"
     assert result["insunits"]==4
+
+
+@pytest.mark.parametrize("question,mode,entity,name",[
+    ("How many walls are in this model?","count","IfcWall",None),
+    ('How many doors are there in "Office.ifc"?',"count","IfcDoor","Office.ifc"),
+    ('List spaces in "Office.ifc"',"elements","IfcSpace","Office.ifc"),
+    ("What is the total net slab area in this model?","quantity","IfcSlab",None),
+    ("Show total gross space area in the model","quantity","IfcSpace",None)
+])
+def test_natural_model_questions(question,mode,entity,name):
+    kind,filename,request=parse_file_question(question)
+    assert (kind,filename,request.mode,request.entity_class)==("ifc",name,mode,entity)
+
+def test_natural_declared_quantities_and_drawing_inspection():
+    _,_,request=parse_file_question("What is the total net slab area in this model?")
+    assert request.set_name=="Qto_SlabBaseQuantities" and request.property_name=="NetArea"
+    assert parse_file_question("Extract dimensions from this drawing")==("dxf",None,None)
+    assert parse_file_question('Inspect "Plan A.dxf"')==("dxf","Plan A.dxf",None)
+
+def test_ambiguous_area_not_guessed():
+    with pytest.raises(ValueError):
+        parse_file_question("What is the total slab area?")
