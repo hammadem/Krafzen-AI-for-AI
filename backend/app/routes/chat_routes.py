@@ -688,6 +688,45 @@ async def answer_reference_question(request: ReferenceRequest, user_data: dict =
         raise HTTPException(status_code=503, detail="Approved reference retrieval or persistence unavailable") from exc
 
 
+class ProjectFileQuestion(BaseModel):
+    session_id: UUID
+    question: str = Field(min_length=1,max_length=1000)
+
+
+@router.post("/chat/project-file-query")
+async def query_chat_project_file(request:ProjectFileQuestion,user_data:dict=Depends(require_auth)):
+    from app.services.chat_project_file_query import answer_file_question
+    session_id=str(request.session_id)
+    sessions=await chat_history_service.get_user_sessions(user_data["user_id"])
+    session=next((s for s in sessions if str(s["id"])==session_id),None)
+    if not session:
+        raise HTTPException(status_code=404,detail="Chat session not found")
+    pid=str(session.get("project_id") or "")
+    if not pid:
+        raise HTTPException(status_code=422,detail="Open a saved project containing the source file")
+    project=await get_project(pid,user_data)
+    if not project or project.get("archived_at"):
+        raise HTTPException(status_code=409,detail="Restore project before querying files")
+    if project.get("workspace_id"):
+        raise HTTPException(status_code=503,detail="Organization file queries require verified regional processing")
+    try:
+        answer,file_id,digest=await answer_file_question(request.question,pid,user_data)
+        user_message=await chat_history_service.add_message(session_id,"user",request.question)
+        if not user_message.get("id"):
+            raise RuntimeError("Source question was not persisted")
+        assistant=await chat_history_service.add_message(session_id,"assistant",answer)
+        if not assistant.get("id"):
+            raise RuntimeError("Source answer was not persisted")
+        return {"session_id":session_id,"message_id":assistant["id"],"original_prompt":request.question,
+                "ollama_response":"","validated_response":answer,"image_url":"",
+                "mode":"local_project_file_query","file_id":file_id,"source_sha256":digest}
+    except HTTPException:
+        raise
+    except (APIError,HTTPError,KeyError,TypeError,ValueError,OSError,RuntimeError) as exc:
+        logger.exception("Project source query unavailable")
+        raise HTTPException(status_code=503,detail="Project source query or persistence unavailable") from exc
+
+
 @router.post("/chat/session")
 async def create_chat_session(request: CreateSessionRequest, user_data: dict = Depends(require_auth)):
     """
