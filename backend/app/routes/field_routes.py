@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 
 from app.db.supabase_client import db
 from app.middlewares.auth import require_auth
+from app.services.engineering_activity import saved_with_activity,record_engineering_activity
 from app.routes.asbuilt_routes import _owned_project
 
 router = APIRouter(prefix="/field", tags=["Field Inspections"])
@@ -66,7 +67,7 @@ async def create_field_inspection(
         raise HTTPException(status_code=503, detail="Field observation could not be saved") from exc
     if not response or not response.data:
         raise HTTPException(status_code=503, detail="Field observation was not saved")
-    return response.data[0]
+    return await saved_with_activity(user,response.data[0],action="field.observation_created",entity_type="field_inspection",metadata={"status":response.data[0]["status"]})
 
 
 @router.get("/projects/{project_id}/inspections")
@@ -142,7 +143,7 @@ async def update_field_inspection(
         raise HTTPException(status_code=503, detail="Could not update inspection") from exc
     if not updated or not updated.data:
         raise HTTPException(status_code=409, detail="Inspection was changed concurrently")
-    return updated.data[0]
+    return await saved_with_activity(user,updated.data[0],action="field.status_changed",entity_type="field_inspection",metadata={"previous_status":current,"updated_status":updated.data[0]["status"]})
 
 
 async def _owned_field_inspection(inspection_id: str, user: dict) -> dict:
@@ -188,7 +189,7 @@ async def create_field_observation_note(
         raise HTTPException(status_code=503, detail="Observation note could not be saved") from exc
     if not response or not response.data:
         raise HTTPException(status_code=503, detail="Observation note not saved")
-    return response.data[0]
+    return await saved_with_activity(user,response.data[0],action="field.note_created",entity_type="field_note",project_id=inspection["project_id"],metadata={"inspection_id":str(inspection_id)})
 
 
 @router.get("/inspections/{inspection_id}/notes")
@@ -267,7 +268,7 @@ async def upload_field_photo(
             except Exception:
                 pass
             raise HTTPException(status_code=503, detail="Field photo could not be saved") from exc
-        return response.data[0]
+        return await saved_with_activity(user,response.data[0],action="field.photo_added",entity_type="field_photo",metadata={"inspection_id":str(inspection_id)})
     finally:
         await photo.close()
 
@@ -401,11 +402,13 @@ async def get_field_project_report_pdf(
         pdf = await run_in_threadpool(generate_field_report_pdf, project_id_str, enriched)
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Field PDF generation failed") from exc
+    audited=await record_engineering_activity(user,{"id":project_id_str,"project_id":project_id_str},action="report.field_generated",entity_type="project",metadata={"format":"pdf","observation_count":len(rows)})
     return Response(
         content=pdf,
         media_type="application/pdf",
         headers={
             "Content-Disposition": 'attachment; filename="krafzen-field-observations.pdf"',
+            "X-Krafzen-Audit-Recorded":str(audited).lower(),
             "Cache-Control": "private, no-store",
             "X-Content-Type-Options": "nosniff",
         },

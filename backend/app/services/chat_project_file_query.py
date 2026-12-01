@@ -22,6 +22,31 @@ from app.routes.bim_geometry_routes import ModelQuery, query_ifc_source
 from app.services.dxf_preview_service import MAX_ENTITIES
 
 
+NATURAL_CLASSES={"walls":"IfcWall","slabs":"IfcSlab","doors":"IfcDoor","windows":"IfcWindow","rooms":"IfcSpace","spaces":"IfcSpace","columns":"IfcColumn","beams":"IfcBeam","stairs":"IfcStair","roofs":"IfcRoof","elements":"IfcElement","mep elements":"IfcDistributionElement"}
+
+
+def parse_natural_file_question(question):
+    token=r'"(?:[^"\\\r\n]|\\["\\]){1,160}"'
+    classes="|".join(sorted(NATURAL_CLASSES,key=len,reverse=True))
+    source=r"(?: (?:in|from) (?:this model|the model|the IFC model|("+token+r")))?"
+    m=re.fullmatch(r"how many ("+classes+r")(?: are there| are present| are)?"+source+r"\??",question,re.I)
+    if m:
+        return "ifc",json.loads(m[2]) if m[2] else None,ModelQuery(mode="count",entity_class=NATURAL_CLASSES[m[1].lower()])
+    m=re.fullmatch(r"(?:list|show) (?:all |the )?("+classes+r")"+source+r"[.?!]?",question,re.I)
+    if m:
+        return "ifc",json.loads(m[2]) if m[2] else None,ModelQuery(mode="elements",entity_class=NATURAL_CLASSES[m[1].lower()])
+    m=re.fullmatch(r"(?:inspect|show dimensions (?:in|of)|extract dimensions (?:from|of)) (?:this drawing|the drawing|("+token+r"))[.?!]?",question,re.I)
+    if m:
+        return "dxf",json.loads(m[1]) if m[1] else None,None
+    m=re.fullmatch(r"(?:what is|show|calculate) (?:the )?total (net|gross) (slab|space|floor) area"+source+r"[.?!]?",question,re.I)
+    if m:
+        is_slab=m[2].lower()=="slab"
+        entity="IfcSlab" if is_slab else "IfcSpace"
+        set_name="Qto_SlabBaseQuantities" if is_slab else "Qto_SpaceBaseQuantities"
+        quantity=m[1].capitalize()+("Area" if is_slab else "FloorArea")
+        return "ifc",json.loads(m[3]) if m[3] else None,ModelQuery(mode="quantity",entity_class=entity,set_name=set_name,property_name=quantity)
+    raise ValueError("Specify an explicit supported source question")
+
 def parse_file_question(question):
     if not isinstance(question,str) or not 1<=len(question)<=1000:
         raise ValueError("Enter a source question of at most 1000 characters")
@@ -40,7 +65,7 @@ def parse_file_question(question):
     m=re.fullmatch(r'/model properties ([0-9A-Za-z_$]{22}) in ('+token+r')',command,re.I)
     if m:
         return "ifc",json.loads(m[2]),ModelQuery(mode="properties",element_guid=m[1])
-    raise ValueError('Use /drawing inspect "plan.dxf", /model count IfcWall in "model.ifc", /model elements IfcSpace in "model.ifc", or /model quantity IfcSpace "Qto_SpaceBaseQuantities" "NetFloorArea" in "model.ifc".')
+    return parse_natural_file_question(command)
 
 
 def inspect_dxf_source(raw):
@@ -83,19 +108,32 @@ def inspect_dxf_source(raw):
             "source_sha256":sha256(raw).hexdigest()}
 
 
-async def answer_file_question(question,project_id,user):
+async def answer_file_question(question,project_id,user,session_id=None,previous_image=None):
     try:
         kind,name,request=parse_file_question(question)
     except ValueError as exc:
         raise HTTPException(status_code=422,detail="Unsupported file query. Use /drawing inspect \"plan.dxf\" or /model count IfcWall in \"model.ifc\".") from exc
     # Exact user-facing file name, not an untrusted storage path.
-    result=await run_in_threadpool(lambda:db.table("files").select("id,name,version,archived_at")
-        .eq("project_id",project_id).eq("file_type",kind).eq("name",name)
-        .is_("archived_at","null").limit(2).execute())
-    rows=result.data or []
-    if len(rows)!=1:
-        raise HTTPException(status_code=409 if rows else 404,detail="Multiple matching active revisions; rename/select one in project files" if rows else "No active file with that exact name in this project")
-    record=await get_file(str(rows[0]["id"]),user)
+    record=None
+    if kind=="dxf" and name is None and session_id:
+        from app.services.chat_native_cad import previous_native_source
+        try:
+            record=await previous_native_source(session_id,previous_image,user)
+        except HTTPException as exc:
+            if exc.status_code!=422 or previous_image:
+                raise
+    if record is None:
+        def source_rows():
+            query=db.table("files").select("id,name,version,archived_at").eq("project_id",project_id).eq("file_type",kind).is_("archived_at","null")
+            if name is not None:
+                query=query.eq("name",name)
+            return query.limit(11).execute()
+        result=await run_in_threadpool(source_rows)
+        rows=result.data or []
+        if len(rows)!=1:
+            choices=", ".join(str(row.get("name") or row["id"])[:120] for row in rows[:10])
+            raise HTTPException(status_code=409 if rows else 404,detail=("Multiple active matching files. Specify an exact filename: "+choices) if rows else "No matching active source file in this project")
+        record=await get_file(str(rows[0]["id"]),user)
     if not record or str(record.get("project_id"))!=project_id or record.get("archived_at"):
         raise HTTPException(status_code=404,detail="Source file not found")
     if kind=="ifc":

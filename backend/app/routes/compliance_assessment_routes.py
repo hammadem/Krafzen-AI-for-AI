@@ -10,6 +10,7 @@ from app.db.queries.file_queries import get_file
 from app.db.queries.project_queries import get_project
 from app.db.supabase_client import db
 from app.middlewares.auth import require_auth
+from app.services.engineering_activity import saved_with_activity,record_engineering_activity
 from app.services.ada_measurement_rules import evaluate_ada_measurements
 from app.services.building_code_measurement_rules import evaluate_building_code_measurements
 from app.services.compliance_pdf_service import build_compliance_pdf
@@ -102,7 +103,7 @@ async def create_ada_measurement_assessment(
         ) from exc
     if not response or not response.data:
         raise HTTPException(status_code=503, detail="Assessment was not saved")
-    return response.data[0]
+    return await saved_with_activity(user,response.data[0],action="compliance.assessment_created",entity_type="compliance_assessment",file_id=response.data[0].get("source_file_id"),metadata={"assessment_family":"ada","review_status":"pending_qualified_review"})
 
 
 @router.get("/projects/{project_id}/ada-measurements")
@@ -233,7 +234,7 @@ async def create_building_code_measurement_assessment(
         raise HTTPException(status_code=503, detail="Code assessment could not be saved") from exc
     if not response or not response.data:
         raise HTTPException(status_code=503, detail="Code assessment was not persisted")
-    return response.data[0]
+    return await saved_with_activity(user,response.data[0],action="compliance.assessment_created",entity_type="compliance_assessment",file_id=response.data[0].get("source_file_id"),metadata={"assessment_family":"building_code","review_status":"pending_qualified_review"})
 
 
 @router.get("/assessments/{assessment_id}/report.pdf")
@@ -245,7 +246,9 @@ async def download_compliance_report(
         pdf = await run_in_threadpool(build_compliance_pdf, record)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail="Assessment evidence is incomplete or inconsistent") from exc
+    audited=await record_engineering_activity(user,record,action="report.compliance_generated",entity_type="compliance_assessment",file_id=record.get("source_file_id"),metadata={"format":"pdf"})
     return Response(content=pdf, media_type="application/pdf", headers={
+        "X-Krafzen-Audit-Recorded":str(audited).lower(),
         "Content-Disposition": f'attachment; filename="compliance-{assessment_id}.pdf"',
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",
@@ -314,7 +317,7 @@ async def save_multidiscipline_assessment(body: MultidisciplineAssessment,user: 
         raise HTTPException(status_code=503,detail="Assessment could not be saved") from exc
     if not response or not response.data:
         raise HTTPException(status_code=503,detail="Assessment was not persisted")
-    return response.data[0]
+    return await saved_with_activity(user,response.data[0],action="compliance.assessment_created",entity_type="compliance_assessment",file_id=response.data[0].get("source_file_id"),metadata={"assessment_family":"multidiscipline","review_status":"pending_qualified_review"})
 
 
 class ReviewDeclaration(BaseModel):
@@ -352,4 +355,4 @@ async def record_review_declaration(assessment_id: UUID, body: ReviewDeclaration
         raise HTTPException(status_code=503,detail="Review declaration could not be recorded") from exc
     if not response or not response.data:
         raise HTTPException(status_code=409,detail="Assessment state changed; reload")
-    return response.data[0]
+    return await saved_with_activity(user,response.data[0],action="compliance.review_recorded",entity_type="compliance_assessment",file_id=response.data[0].get("source_file_id"),metadata={"previous_status":"pending_qualified_review","updated_status":body.disposition})

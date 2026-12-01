@@ -20,6 +20,7 @@ from app.db.supabase_client import db
 from app.services.ifc_spatial_screen import screen_ifc_mesh_overlap
 from app.services.ifc_revision_service import compare_ifc_mesh_revisions
 from app.middlewares.auth import require_auth
+from app.services.engineering_activity import saved_with_activity,record_engineering_activity
 from app.utils.storage_service import storage_service
 
 router = APIRouter(prefix="/bim", tags=["IFC 3D Geometry"])
@@ -325,7 +326,7 @@ async def screen_project_ifc_spatial_overlap(
         ) from exc
     if not persisted or not persisted.data:
         raise HTTPException(status_code=503, detail="BIM screening was not persisted")
-    return persisted.data[0]
+    return await saved_with_activity(user,persisted.data[0],action="bim.coordination_created",entity_type="bim_coordination",metadata={"primary_file_id":a_id,"secondary_file_id":b_id,"method":result.get("method")})
 
 
 @router.get("/projects/{project_id}/spatial-screens")
@@ -399,7 +400,7 @@ async def create_model_validation(file_id: UUID, user: dict = Depends(require_au
         raise HTTPException(status_code=503, detail="Model validation could not be saved") from exc
     if not saved or not saved.data:
         raise HTTPException(status_code=503, detail="Model validation was not persisted")
-    return saved.data[0]
+    return await saved_with_activity(user,saved.data[0],action="bim.validation_created",entity_type="bim_validation",file_id=file_id,metadata={"source_sha256":row["source_sha256"]})
 
 
 @router.get("/files/{file_id}/validations")
