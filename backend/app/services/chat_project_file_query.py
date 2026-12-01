@@ -74,6 +74,9 @@ def parse_file_question(question):
     m=re.fullmatch(r'/model (quantity|missing_property) (Ifc[A-Za-z]+) ('+token+r') ('+token+r') in ('+token+r')',command,re.I)
     if m:
         return "ifc",json.loads(m[5]),ModelQuery(mode=m[1].lower(),entity_class=m[2],set_name=json.loads(m[3]),property_name=json.loads(m[4]))
+    m=re.fullmatch(r'/model (space_boundaries|door_spaces|opening_host|system_members|port_connections) (?:('+token+r')|([0-9A-Za-z_$]{22})) in ('+token+r')',command,re.I)
+    if m:
+        return "ifc",json.loads(m[4]),ModelQuery(mode=m[1].lower(),element_name=json.loads(m[2]) if m[2] else None,element_guid=m[3])
     m=re.fullmatch(r'/model properties ([0-9A-Za-z_$]{22}) in ('+token+r')',command,re.I)
     if m:
         return "ifc",json.loads(m[2]),ModelQuery(mode="properties",element_guid=m[1])
@@ -165,7 +168,7 @@ async def answer_file_question(question,project_id,user,session_id=None,previous
                 summary+="\nConflicting storey assignments excluded: "+str(data.get("ambiguous_storey_count",0))
         else:
             # Include bounded structured evidence rather than a model-generated interpretation.
-            keys=("status","match_count","element","elements","properties","totals","missing_count","ambiguous_count","truncated","quantity_name","set_name","storeys","storeys_truncated","selected_storey","ambiguous_storey_count","declared_storeys","declared_quantities","quantities_truncated","local_geometry_extents_m","geometry_status")
+            keys=("status","match_count","element","elements","properties","totals","missing_count","ambiguous_count","truncated","quantity_name","set_name","storeys","storeys_truncated","selected_storey","ambiguous_storey_count","declared_storeys","declared_quantities","quantities_truncated","local_geometry_extents_m","geometry_status","relationships")
             summary=json.dumps({k:data[k] for k in keys if k in data},ensure_ascii=False,indent=2)
             if len(summary)>14000:
                 summary=json.dumps({k:data[k] for k in ("status","match_count","totals","missing_count","ambiguous_count") if k in data},ensure_ascii=False,indent=2)+"\nDetailed rows omitted due to chat response limit; inspect the model in BIM Models."

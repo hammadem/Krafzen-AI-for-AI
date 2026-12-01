@@ -117,7 +117,7 @@ async def _read_verified_ifc(file_id: UUID, user: dict):
 
 
 class ModelQuery(BaseModel):
-    mode: Literal["count", "elements", "properties", "missing_property", "quantity", "storeys", "room_dimensions"]
+    mode: Literal["count", "elements", "properties", "missing_property", "quantity", "storeys", "room_dimensions", "space_boundaries", "door_spaces", "opening_host", "system_members", "port_connections"]
     entity_class: Literal["IfcElement", "IfcWall", "IfcSlab", "IfcDoor", "IfcWindow", "IfcSpace", "IfcColumn", "IfcBeam", "IfcStair", "IfcRoof", "IfcDistributionElement", "IfcPipeSegment", "IfcDuctSegment", "IfcCableCarrierSegment", "IfcFlowTerminal", "IfcFlowFitting"] = "IfcElement"
     storey_guid: str | None = Field(default=None, min_length=22, max_length=22)
     storey_name: str | None = Field(default=None, min_length=1, max_length=160)
@@ -159,10 +159,10 @@ async def query_ifc_source(file_id: UUID, request: ModelQuery, user: dict = Depe
         raise HTTPException(status_code=422, detail="Select a storey by GlobalId or exact name, not both")
     if request.storey_name is not None and not request.storey_name.strip():
         raise HTTPException(status_code=422, detail="Storey name cannot be blank")
-    if (request.storey_guid or request.storey_name is not None) and request.mode in {"properties", "storeys", "room_dimensions"}:
+    if (request.storey_guid or request.storey_name is not None) and request.mode in {"properties", "storeys", "room_dimensions", "space_boundaries", "door_spaces", "opening_host", "system_members", "port_connections"}:
         raise HTTPException(status_code=422, detail="Storey filters apply to element and quantity queries")
-    if request.mode == "room_dimensions" and (bool(request.element_name) == bool(request.element_guid) or (request.element_name is not None and not request.element_name.strip())):
-        raise HTTPException(status_code=422, detail="Select one space by exact name or GlobalId")
+    if request.mode in {"room_dimensions", "space_boundaries", "door_spaces", "opening_host", "system_members", "port_connections"} and (bool(request.element_name) == bool(request.element_guid) or (request.element_name is not None and not request.element_name.strip())):
+        raise HTTPException(status_code=422, detail="Select one entity by exact name or GlobalId")
     if request.mode == "properties" and not request.element_guid:
         raise HTTPException(status_code=422, detail="Select an element GlobalId")
     if request.mode in {"quantity", "missing_property"} and (not (request.set_name or "").strip() or not (request.property_name or "").strip()):

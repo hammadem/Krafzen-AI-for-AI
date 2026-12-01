@@ -140,12 +140,94 @@ def room_dimensions(model, req, storeys):
     return response
 
 
+GRAPH_MODES={"space_boundaries","door_spaces","opening_host","system_members","port_connections"}
+
+def bounded_type(model,kind):
+    try: rows=model.by_type(kind)
+    except RuntimeError: return []
+    if len(rows)>MAX_SCAN:raise ValueError("Relationship scan exceeds budget")
+    return rows
+
+def relationship_query(model,req):
+    """Read only explicitly declared IFC relationships, with relation STEP IDs.
+    Missing declarations are unknown, not evidence of physical disconnection.
+    No inferred egress routes, accessibility, structural or MEP compliance.
+    """
+    mode=req["mode"];guid=req.get("element_guid");name=req.get("element_name")
+    if bool(guid)==bool(name) or (name and (not name.strip() or len(name)>160)):
+        raise ValueError("Select one exact GlobalId or name")
+    kind={"space_boundaries":"IfcSpace","door_spaces":"IfcDoor","opening_host":"IfcElement",
+          "system_members":"IfcSystem","port_connections":"IfcDistributionElement"}[mode]
+    matches=[e for e in bounded_type(model,kind) if (str(getattr(e,"GlobalId",""))==guid if guid else same(e.Name,name))]
+    if len(matches)!=1:return {"status":"not_found_or_ambiguous","match_count":len(matches),"element":None}
+    e=matches[0];rows=[];seen=set();total=0
+    def add(other,relation,role,via=None):
+        nonlocal total
+        if other is None:return
+        ids=tuple(x.id() for x in (via or []))
+        key=(other.id(),relation.id(),role,ids)
+        if key in seen:return
+        seen.add(key);total+=1
+        if len(rows)<MAX_ROWS:
+            rows.append({"related":brief(other),"relation_step_id":relation.id(),"relation_type":relation.is_a(),
+                         "role":role,"via_relation_step_ids":list(ids)})
+    if mode=="space_boundaries":
+        for rel in bounded_type(model,"IfcRelSpaceBoundary"):
+            if getattr(rel,"RelatingSpace",None)==e:
+                add(getattr(rel,"RelatedBuildingElement",None),rel,"declared_boundary_element")
+    elif mode=="door_spaces":
+        # Explicit direct boundary to door, or boundary to an opening filled by door.
+        # Never infer that all spaces touching its host wall connect through door.
+        fills={}
+        for rel in bounded_type(model,"IfcRelFillsElement"):
+            if rel.RelatedBuildingElement==e:fills[rel.RelatingOpeningElement.id()]=rel
+        for rel in bounded_type(model,"IfcRelSpaceBoundary"):
+            other=getattr(rel,"RelatedBuildingElement",None)
+            if other==e:add(rel.RelatingSpace,rel,"direct_door_boundary")
+            elif other is not None and other.id() in fills:
+                add(rel.RelatingSpace,rel,"filled_opening_boundary",[fills[other.id()]])
+    elif mode=="opening_host":
+        openings={}
+        if e.is_a("IfcOpeningElement"):openings[e.id()]=None
+        for rel in bounded_type(model,"IfcRelFillsElement"):
+            if rel.RelatedBuildingElement==e:openings[rel.RelatingOpeningElement.id()]=rel
+        for rel in bounded_type(model,"IfcRelVoidsElement"):
+            opening=rel.RelatedOpeningElement
+            if opening.id() in openings:
+                fill=openings[opening.id()]
+                add(rel.RelatingBuildingElement,rel,"declared_void_host",[fill] if fill else [])
+    elif mode=="system_members":
+        for rel in bounded_type(model,"IfcRelAssignsToGroup"):
+            if rel.RelatingGroup==e:
+                for member in rel.RelatedObjects or []:add(member,rel,"direct_system_member")
+    elif mode=="port_connections":
+        owners={}
+        def own(port,owner,relation):
+            if port is not None and port.is_a("IfcDistributionPort") and owner is not None:
+                owners.setdefault(port.id(),[]).append((owner,relation))
+        for rel in bounded_type(model,"IfcRelConnectsPortToElement"):
+            own(rel.RelatingPort,rel.RelatedElement,rel)
+        for rel in bounded_type(model,"IfcRelNests"):
+            for child in rel.RelatedObjects or []:own(child,rel.RelatingObject,rel)
+        for rel in bounded_type(model,"IfcRelConnectsPorts"):
+            for a,b in ((rel.RelatingPort,rel.RelatedPort),(rel.RelatedPort,rel.RelatingPort)):
+                if a is None or b is None:continue
+                first=owners.get(a.id(),[]);second=owners.get(b.id(),[])
+                # Only unambiguous ownership. No direction or flow implied.
+                if len({x.id() for x,_ in first})!=1 or not any(x==e for x,_ in first):continue
+                if len({x.id() for x,_ in second})!=1:continue
+                peer,peer_rel=second[0]
+                if peer!=e:add(peer,rel,"declared_port_connected_element",[first[0][1],peer_rel])
+    return {"status":"answered" if total else "no_declared_relationships","element":brief(e),
+            "match_count":total,"relationships":rows,"truncated":total>MAX_ROWS,
+            "limits":"Only explicit IFC relationships; absence or ambiguity is not evidence of physical disconnection. No inferred egress, access, flow direction, construction, safety or code compliance."}
+
 def query_file(path, req):
     import ifcopenshell
     model = ifcopenshell.open(path)
     mode = req["mode"]
     entity_class = req.get("entity_class","IfcElement")
-    if entity_class not in CLASSES or mode not in {"count","elements","properties","missing_property","quantity","storeys","room_dimensions"}:
+    if entity_class not in CLASSES or mode not in ({"count","elements","properties","missing_property","quantity","storeys","room_dimensions"} | GRAPH_MODES):
         raise ValueError("Unsupported query")
     result = {"method":"ifc_source_query_v1","schema":str(model.schema),"mode":mode,
               "entity_class":entity_class,"limits":"Explicit occurrence-level IFC declarations only; floor filter follows declared containment and aggregation; conflicting storeys are excluded and counted. No type inheritance, physical measurements or compliance conclusions."}
@@ -158,8 +240,10 @@ def query_file(path, req):
         raise ValueError("Conflicting storey selectors")
     if storey_name is not None and (not isinstance(storey_name,str) or not storey_name.strip() or len(storey_name)>160):
         raise ValueError("Invalid storey name")
-    if (storey_guid or storey_name is not None) and mode in {"storeys","properties","room_dimensions"}:
+    if (storey_guid or storey_name is not None) and mode in ({"storeys","properties","room_dimensions"} | GRAPH_MODES):
         raise ValueError("Unsupported storey filter")
+    if mode in GRAPH_MODES:
+        return {**result,**relationship_query(model,req)}
     if mode == "storeys":
         return {**result,"status":"answered","match_count":len(storeys),"truncated":len(storeys)>MAX_ROWS}
     if mode == "room_dimensions":
