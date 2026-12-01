@@ -141,3 +141,52 @@ def infer(question,evidence,weights,threshold=0.0):
             "selected_key":selected,"raw_answer":answer_value(predicted,evidence),
             "answer":answer_value(selected,evidence),"verified_agreement":selected==predicted,
             "method":FEATURE_VERSION,"scope":"Exact declared source fields, no inherited-class totals, physical measurements or code approval."}
+
+
+# The checked-in weights are the actual fitted output of the recorded CI run.
+# Full engineering or general-language deployment remains unapproved.
+def load_verified_pointer():
+    import json
+    from pathlib import Path
+    root=Path(__file__).resolve().parents[1]/"data"
+    model=json.loads((root/"ifc_evidence_pointer_model.json").read_text(encoding="utf-8"))
+    evidence=json.loads((root/"ifc_evidence_pointer_evaluation.json").read_text(encoding="utf-8"))
+    if (model.get("format")!=FEATURE_VERSION or model.get("features")!=list(FEATURES)
+        or model.get("production_approved") is not False or not model.get("bounded_task_gate_met")
+        or not evidence.get("bounded_task_gate_met") or model["training_sha256"]!=evidence["training_sha256"]
+        or model["source_revision"]!=evidence["source_revision"]):
+        raise ValueError("Trained reference evidence gate not satisfied")
+    for key in ("heldout","external","heldout_challenge","external_challenge"):
+        item=evidence[key]
+        if item["known_accuracy"]<.95 or item["unknown_accuracy"]!=1 or item["accepted_precision"]!=1 or item["pointer_accuracy"]<.95:
+            raise ValueError("Trained reference evaluation below scoped gate")
+    return model
+
+def answer_named_reference(question):
+    """Opt-in exact source; never choose a model for the customer."""
+    from app.services.reference_retrieval import _index
+    match=re.fullmatch(r'in "([^"\r\n/\\]{1,160}\.ifc)"\s*:\s*(.{1,500})',question,re.I)
+    if not match:
+        raise ValueError('Use in "exact-reference.ifc": question')
+    source_name,query=match.groups()
+    docs=[d for d in _index() if d["dataset_id"]==source_name]
+    if len(docs)!=1:
+        return "The exact approved IFC reference was not found. No answer is inferred.",[],None
+    source=docs[0]
+    model=load_verified_pointer()
+    result=infer(query,{"schema":source["schema"],"product_counts":source["entity_counts"]},model["weights"],model["threshold"])
+    answer=(
+        f"Approved IFC reference: {source_name}\n"
+        f"Source SHA-256: {source['sha256']}\n"
+        f"Source: {source['source_url']}\nLicense: {source['license']}; {source['attribution']}\n\n"
+    )
+    if result["selected_key"]=="@unknown":
+        answer+="UNKNOWN — the question is unsupported, ambiguous, or the exact field is absent from this source evidence. No number is inferred."
+    elif result["selected_key"]=="@schema":
+        answer+="Declared schema: "+result["answer"]
+    elif result["selected_key"]=="@inventory":
+        answer+="Declared exact product classes: "+result["answer"]
+    else:
+        answer+=f"Exact {result['selected_key']} occurrence count: {result['answer']} (subclasses are not included)."
+    answer+="\n\nTrained local evidence selection with independent scope verification. This is a reference model, not the customer's project, physical measurement or engineering/code approval."
+    return answer,[{k:v for k,v in source.items() if k!="search_text"}],result
