@@ -23,11 +23,35 @@ def examples():
         output.append({**row,"prompt":prompt})
     return output
 
+def numeric_augmentation():
+    """Original synthetic evidence, not customer data or independent IFC answers."""
+    rng=random.Random(7341)
+    classes=("IfcWall","IfcBeam","IfcColumn","IfcSlab","IfcPipeSegment","IfcDuctSegment","IfcDoor","IfcWindow")
+    rows=[]
+    for i in range(64):
+        names=rng.sample(classes,4)
+        counts={name:rng.randint(1,1500) for name in names}
+        target=rng.choice(names)
+        q=f"How many {target} product instances are in this reference model?"
+        evidence={"schema":"IFC4","product_counts":counts}
+        prompt="Read the supplied reference-model evidence. Return only the exact answer. Do not infer unknown values.\nEvidence: "+json.dumps(evidence,sort_keys=True)+"\nQuestion: "+q
+        rows.append({"dataset_id":f"synthetic_numeric_{i}","source_group":"original_synthetic_numeric_v1","split":"train","question":q,"answer":str(counts[target]),"prompt":prompt,"license":"Original synthetic evidence"})
+    return rows
+
+def abstention_examples():
+    rows=[]
+    for i,entity in enumerate(("IfcWall","IfcDoor","IfcBeam","IfcPump","IfcFan","IfcSpace")):
+        evidence={"schema":"IFC4","product_counts":{"IfcBuilding":1,"IfcSite":1}}
+        q=f"How many {entity} product instances are in this reference model?"
+        rows.append({"dataset_id":f"absent_class_{i}","question":q,"answer":"UNKNOWN","prompt":"Read the supplied reference-model evidence. Return only the exact answer. Do not infer unknown values. If a class is absent from the evidence, return UNKNOWN.\nEvidence: "+json.dumps(evidence,sort_keys=True)+"\nQuestion: "+q})
+    return rows
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--output-dir",type=Path,required=True)
     p.add_argument("--steps",type=int,default=24)
     p.add_argument("--independent-revit",action="store_true")
+    p.add_argument("--numeric-augmentation",action="store_true")
     args=p.parse_args()
     if not 1<=args.steps<=128:raise ValueError("CPU experiment step limit is 128")
     import torch
@@ -88,12 +112,20 @@ def main():
             results.append({"dataset_id":row["dataset_id"],"question":row["question"],"expected":row["answer"],
                             "prediction":predicted,"exact_match":norm(predicted)==norm(row["answer"])})
         return {"count":len(results),"correct":sum(x["exact_match"] for x in results),"results":results}
+    abstention=abstention_examples() if args.numeric_augmentation else []
+    abstention_before=evaluate(model,abstention) if abstention else None
     before=evaluate(model,evaluation)
     independent_before=evaluate(model,external) if external else None
     model=get_peft_model(model,LoraConfig(r=8,lora_alpha=16,target_modules=["q_proj","v_proj"],lora_dropout=0.05,task_type="CAUSAL_LM"))
     optimizer=torch.optim.AdamW((p for p in model.parameters() if p.requires_grad),lr=3e-4)
     model.train();losses=[]
+    augmented=numeric_augmentation() if args.numeric_augmentation else []
     shuffled=training[:];random.shuffle(shuffled)
+    if augmented:
+        # Keep real licensed rows dominant; sample synthetic rows every third step.
+        random.shuffle(augmented)
+        real_iter=iter(shuffled*3); synthetic_iter=iter(augmented*3)
+        shuffled=[next(synthetic_iter) if i%3==2 else next(real_iter) for i in range(args.steps)]
     for step in range(args.steps):
         row=shuffled[step%len(shuffled)]
         prompt=prompt_text(row)
@@ -110,12 +142,13 @@ def main():
         print(f"step {step+1} loss {losses[-1]:.5f}",flush=True)
     if not losses:raise ValueError("No training steps completed")
     after=evaluate(model,evaluation)
+    abstention_after=evaluate(model,abstention) if abstention else None
     independent_after=evaluate(model,external) if external else None
     model.save_pretrained(args.output_dir/"adapter",safe_serialization=True)
     tokenizer.save_pretrained(args.output_dir/"tokenizer")
-    corpus="\n".join(json.dumps(r,sort_keys=True) for r in rows)
+    corpus="\n".join(json.dumps(r,sort_keys=True) for r in rows+augmented)
     report={"base_model":BASE,"revision":REVISION,"license":"Apache-2.0 base; CC BY 4.0 IFC corpus attribution retained",
-            "train_rows":len(training),"heldout_rows":len(evaluation),"steps":len(losses),"losses":losses,
+            "train_rows":len(training),"numeric_augmentation_rows":len(augmented),"abstention_evaluation":{"before":abstention_before,"after":abstention_after,"scope":"Synthetic missing-class evidence; held out from training; not source-model evaluation."},"heldout_rows":len(evaluation),"steps":len(losses),"losses":losses,
             "source_sha256":hashlib.sha256(corpus.encode()).hexdigest(),"before":before,"after":after,
             "scope":"Source-group-separated reference extraction experiment, not independent real-world design evaluation.",
             "production_approved":False,"independent_source_evaluation":{"sources":external_sources,"before":independent_before,"after":independent_after,"scope":"Different public repository; two reference IFC files, possible related source revisions. Counts extracted deterministically; not architectural reasoning or native Revit execution."}}
