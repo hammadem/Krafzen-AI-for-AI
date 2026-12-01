@@ -670,8 +670,16 @@ async def answer_reference_question(request: ReferenceRequest, user_data: dict =
                 raise HTTPException(status_code=409, detail="Restore project before writing chat messages")
             if project.get("workspace_id"):
                 raise HTTPException(status_code=503, detail="Organization chat persistence requires verified regional storage")
-        hits = await run_in_threadpool(retrieve_reference, question)
-        answer = format_reference_answer(hits)
+        pointer_result=None
+        if question.lower().startswith('in "'):
+            from app.services.ifc_evidence_pointer import answer_named_reference
+            try:
+                answer,hits,pointer_result=await run_in_threadpool(answer_named_reference,question)
+            except ValueError as exc:
+                raise HTTPException(status_code=422,detail=str(exc)) from exc
+        else:
+            hits = await run_in_threadpool(retrieve_reference, question)
+            answer = format_reference_answer(hits)
         user_message = await chat_history_service.add_message(session_id, "user", "/reference " + question)
         if not user_message.get("id"):
             raise RuntimeError("Reference question was not saved")
@@ -680,7 +688,8 @@ async def answer_reference_question(request: ReferenceRequest, user_data: dict =
             raise RuntimeError("Reference response was not saved")
         return {"session_id":session_id, "message_id":assistant["id"], "original_prompt":question,
                 "ollama_response":"", "validated_response":answer, "image_url":"",
-                "references":hits, "mode":"local_approved_reference_retrieval"}
+                "references":hits, "mode":"local_trained_reference_pointer" if pointer_result is not None else "local_approved_reference_retrieval",
+                "evidence_pointer":pointer_result}
     except HTTPException:
         raise
     except (APIError, HTTPError, KeyError, TypeError, ValueError, OSError, RuntimeError) as exc:

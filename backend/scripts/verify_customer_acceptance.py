@@ -363,6 +363,17 @@ def main():
         assert "CC BY 4.0" in ref_answer["validated_response"] and "buildingSMART" in ref_answer["validated_response"]
         assert ref_answer["image_url"] == ""
         check(client.post(base+"/chat/reference",headers=other,json={"session_id":linked["id"],"question":"IFC walls"}),404)
+
+        pointer_request={"session_id":linked["id"],"question":'in "ifc4_wall_opening_window.ifc": How many IfcWindow product instances are in this reference model?'}
+        trained=check(client.post(base+"/chat/reference",headers=headers,json=pointer_request)).json()
+        assert trained["mode"]=="local_trained_reference_pointer" and trained["evidence_pointer"]["answer"]=="1"
+        assert trained["evidence_pointer"]["method"]=="ifc_evidence_pointer_v2"
+        assert trained["references"][0]["sha256"] in trained["validated_response"]
+        check(client.post(base+"/chat/reference",headers=other,json=pointer_request),404)
+        pointer_request["question"]='in "ifc4_wall_opening_window.ifc": How many IfcWindow are on the second floor?'
+        abstained=check(client.post(base+"/chat/reference",headers=headers,json=pointer_request)).json()
+        assert abstained["evidence_pointer"]["answer"]=="UNKNOWN" and "No number is inferred" in abstained["validated_response"]
+        note("Trained IFC source selection","Actual fitted evidence pointer in the existing reference chat returns the exact named source count and refuses unsupported filtered counts; cross-account access denied")
         saved = check(client.get(base+"/chat/history/"+linked["id"],headers=headers)).json()["messages"]
         assert any(row["id"] == ref_answer["message_id"] and "buildingSMART" in row["content"] for row in saved)
         unknown = check(client.post(base+"/chat/reference",headers=headers,json={"session_id":linked["id"],"question":"IFC model qzxvunknownmaterial"})).json()
