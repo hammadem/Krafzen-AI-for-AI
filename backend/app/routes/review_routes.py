@@ -18,6 +18,7 @@ from app.routes.asbuilt_routes import _owned_project, _read_dxf
 from app.services.dxf_preview_service import render_dxf_preview
 from app.services.review_pdf_service import build_review_pdf
 from app.services.dxf_review_findings import inspect_dxf_review
+from app.services.engineering_activity import saved_with_activity,record_engineering_activity
 
 router = APIRouter(prefix="/reviews", tags=["Reviews and Redlines"])
 
@@ -161,7 +162,8 @@ async def drawing_findings(file_id: UUID, user: dict = Depends(require_auth)):
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except TimeoutError as exc:
         raise HTTPException(status_code=503, detail="Drawing review timed out") from exc
-    return {**report, "file_id": str(file_id), "file_version": int(record.get("version") or 1)}
+    audited=await record_engineering_activity(user,record,action="review.screen_completed",entity_type="file",file_id=file_id,metadata={"source_sha256":report["source_sha256"],"finding_count":report["finding_count"],"file_version":int(record.get("version") or 1)})
+    return {**report, "file_id": str(file_id), "file_version": int(record.get("version") or 1),"audit_recorded":audited}
 
 
 @router.get("/files/{file_id}/redlines")
@@ -214,7 +216,7 @@ async def create_drawing_redline(
         raise HTTPException(status_code=503, detail="Could not save redline") from exc
     if not response or not response.data:
         raise HTTPException(status_code=503, detail="Redline was not saved")
-    return response.data[0]
+    return await saved_with_activity(user,response.data[0],action="redline.created",entity_type="redline",file_id=file_id,metadata={"severity":payload.severity,"kind":payload.kind,"file_version":row["file_version"]})
 
 
 @router.patch("/redlines/{redline_id}")
@@ -253,7 +255,7 @@ async def update_redline_status(
         raise HTTPException(status_code=503, detail="Redline status update unavailable") from exc
     if not updated or not updated.data:
         raise HTTPException(status_code=409, detail="Redline status changed concurrently")
-    return updated.data[0]
+    return await saved_with_activity(user,updated.data[0],action="redline.status_changed",entity_type="redline",file_id=record["file_id"],metadata={"previous_status":record["status"],"updated_status":payload.status})
 
 @router.get("/files/{file_id}/marked-up.pdf")
 async def export_drawing_review(file_id: UUID, user: dict = Depends(require_auth)):
@@ -270,7 +272,9 @@ async def export_drawing_review(file_id: UUID, user: dict = Depends(require_auth
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except TimeoutError as exc:
         raise HTTPException(status_code=503, detail="Review export timed out") from exc
+    audited=await record_engineering_activity(user,record,action="report.review_generated",entity_type="file",file_id=file_id,metadata={"format":"pdf","redline_count":len(marks.data)})
     return Response(content=result, media_type="application/pdf", headers={
+        "X-Krafzen-Audit-Recorded":str(audited).lower(),
         "Cache-Control":"private, no-store", "X-Content-Type-Options":"nosniff",
         "Content-Disposition": f'attachment; filename="review-{file_id}.pdf"',
     })
