@@ -163,10 +163,10 @@ def main():
             assert len(parsed.modelspace().query("DIMENSION")) == 2
             assert not parsed.audit().errors
             evidence_path=base+"/chat/message/"+result["message_id"]+"/drawing-evidence"
-            evidence=check(client.get(evidence_path,headers=headers)).json()
-            assert evidence["mode"]=="synthetic_qa" and evidence["engineering_accuracy_verified"] is False
+            drawing_evidence=check(client.get(evidence_path,headers=headers)).json()
+            assert drawing_evidence["mode"]=="synthetic_qa" and drawing_evidence["engineering_accuracy_verified"] is False
             from collections import Counter
-            assert {x["name"]:x["entity_count"] for x in evidence["layers"]}==dict(Counter(e.dxf.layer for e in parsed.modelspace()))
+            assert {x["name"]:x["entity_count"] for x in drawing_evidence["layers"]}==dict(Counter(e.dxf.layer for e in parsed.modelspace()))
             check(client.get(evidence_path,headers=other),404)
             check(client.get(evidence_path),401)
             note("Synthetic QA","Credential-free chat fixture persisted and reopened; native layered DXF with metre units and dimensions parsed; cross-account denial; no live AI or compliance claim")
