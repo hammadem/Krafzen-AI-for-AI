@@ -61,7 +61,10 @@ def dataset(path):
         for c in cols:
             y=df[c].where(df[c]>=0)
             # Scale from past first 14 days of each meter, never future target data.
-            scale=y.iloc[:336].median()
+            history=y.iloc[:336] if split!="test" else y.loc[y.index.year==2016]
+            # Positive historical scale handles seasonal cooling meters without using future labels.
+            positive=history[history>0]
+            scale=positive.median() if len(positive)>=48 else np.nan
             if not np.isfinite(scale) or scale<=0:continue
             x=pd.DataFrame(index=df.index)
             for lag in (1,2,3,24,48,168):x["lag"+str(lag)]=y.shift(lag)/scale
@@ -80,7 +83,7 @@ def dataset(path):
             if len(valid)>1200:valid=valid[np.linspace(0,len(valid)-1,1200,dtype=int)]
             xx=x.iloc[valid];yy=y.iloc[valid]/scale
             xs.append(xx.to_numpy());ys.append(yy.to_numpy());ids.extend([c]*len(valid))
-            records.append({"meter":c,"rows":len(valid),"normalization":"median first 336 hourly readings"})
+            records.append({"meter":c,"rows":len(valid),"normalization":"median positive past readings; test uses 2016 only"})
         if len(records)<3:raise ValueError("Insufficient complete meters in "+split)
         data[split]=(np.concatenate(xs),np.concatenate(ys),np.asarray(ids))
         summary[split]={"sites":splits[split],"meters":len(records),"rows":sum(r["rows"] for r in records),"records":records}
@@ -102,8 +105,10 @@ def run(name,out):
     dev={}
     for k,m in models.items():
         m.fit(x,y);dev[k]=metrics(dy,np.maximum(0,m.predict(dx)),di)
+    dev["persistence"]=metrics(dy,dx[:,0],di)
+    dev["previous_day"]=metrics(dy,dx[:,3],di)
     winner=min(dev,key=lambda k:dev[k]["mean_meter_mae"])
-    pred=np.maximum(0,models[winner].predict(tx))
+    pred=tx[:,0] if winner=="persistence" else tx[:,3] if winner=="previous_day" else np.maximum(0,models[winner].predict(tx))
     result={"source":source,"splits":summary,"selected":winner,"development":dev,"test":metrics(ty,pred,ti),
             "persistence":metrics(ty,tx[:,0],ti),"previous_day":metrics(ty,tx[:,3],ti),
             "scope":"One-hour-ahead metered load forecast on entirely unseen sites and later year; prior observed meter values supplied. Scale-normalized errors, not design or physical verification."}
@@ -121,5 +126,6 @@ def main():
     report={"revision":REV,"attribution":ATTRIBUTION,"license":"CC BY-SA 4.0","production_approved":False,"datasets":{}}
     for name in SOURCES:
         report["datasets"][name]=run(name,a.output_dir)
+        (a.output_dir/"evaluation.json").write_text(json.dumps(report,indent=2)+"\n")
     (a.output_dir/"evaluation.json").write_text(json.dumps(report,indent=2)+"\n")
 if __name__=="__main__":main()
