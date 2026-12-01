@@ -211,6 +211,17 @@ def main():
             check(client.post(base+"/chat/project-file-query",headers=other,json=model_request),404)
             generated_mesh=check(client.get(base+"/bim/files/"+generated_ifc_id+"/mesh",headers=headers)).json()
             assert len(generated_mesh["mesh"]["elements"])==10
+            component_request={**model_request,"question":"/ifc height 2.8 m; walls; column C1 at x 1 m y 1 m z 0 m width 300 mm length 300 mm height 2.8 m; beam B1 at x 0 m y 1 m z 2.8 m width 4 m length 300 mm height 400 mm; slab S1 at x 0 m y 0 m z -150 mm width 4 m length 4 m height 150 mm; pipe P1 from x 0 m y 1 m z 2 m along +x length 4 m diameter 50 mm wall 2 mm; duct D1 from x 1 m y 0 m z 2.3 m along +y length 3 m width 400 mm height 250 mm wall 2 mm"}
+            component_answer=check(client.post(base+"/chat/project-file-query",headers=headers,json=component_request)).json()
+            component_id=component_answer["file_id"]
+            assert component_id!=generated_ifc_id and component_answer["source_sha256"]!=model_answer["source_sha256"]
+            for kind,count in {"IfcColumn":1,"IfcBeam":1,"IfcSlab":1,"IfcDistributionElement":2}.items():
+                result=check(client.post(base+"/bim/files/"+component_id+"/query",headers=headers,json={"mode":"count","entity_class":kind})).json()
+                assert result["result"]["match_count"]==count and result["source_sha256"]==component_answer["source_sha256"]
+            components_mesh=check(client.get(base+"/bim/files/"+component_id+"/mesh",headers=headers)).json()
+            assert {e["ifc_type"] for e in components_mesh["mesh"]["elements"]}>={"IfcColumn","IfcBeam","IfcSlab","IfcPipeSegment","IfcDuctSegment"}
+            check(client.post(base+"/chat/project-file-query",headers=other,json=component_request),404)
+            check(client.post(base+"/chat/project-file-query",headers=headers,json={**component_request,"question":"/ifc height 2.8 m; pipe P1 from x 0 m y 1 m z 2 m along +x length 4 m diameter 50 mm wall 30 mm"}),422)
             layout_revision=check(client.post(base+"/chat/generate",headers=headers,json={"session_id":sid,"message":"/edit move room 2 to x 6 m y 0 m","previous_image_url":layout_chat["image_url"]})).json()
             updated_layout=check(client.get(base+"/chat/message/"+layout_revision["message_id"]+"/drawing-evidence",headers=headers)).json()
             assert updated_layout["geometry"]["rooms"][1]["x_m"]==6
