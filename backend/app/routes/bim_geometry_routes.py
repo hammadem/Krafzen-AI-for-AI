@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
@@ -18,6 +18,7 @@ from app.db.queries.file_queries import get_file
 from app.db.queries.project_queries import get_project
 from app.db.supabase_client import db
 from app.services.ifc_spatial_screen import screen_ifc_mesh_overlap
+from app.services.bim_pdf_service import build_saved_bim_pdf
 from app.services.ifc_revision_service import compare_ifc_mesh_revisions
 from app.middlewares.auth import require_auth
 from app.services.engineering_activity import saved_with_activity,record_engineering_activity
@@ -419,3 +420,47 @@ async def list_model_validations(file_id: UUID, user: dict = Depends(require_aut
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Model validation history unavailable") from exc
     return rows.data if rows and rows.data else []
+
+
+async def _saved_bim_report(table, record_id, project_id, user, kind, file_id=None):
+    project = await get_project(project_id, user)
+    if not project or project.get("workspace_id"):
+        raise HTTPException(status_code=404, detail="Verified project not found")
+    try:
+        def load():
+            query = db.table(table).select("*").eq("id",record_id).eq("project_id",project_id).eq("created_by",str(user["user_id"]))
+            if file_id is not None:
+                query = query.eq("file_id",file_id)
+            return query.limit(2).execute()
+        response = await run_in_threadpool(load)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Saved BIM report unavailable") from exc
+    rows = response.data if response and response.data else []
+    if len(rows) != 1:
+        raise HTTPException(status_code=404, detail="Saved BIM report not found")
+    record = rows[0]
+    try:
+        content = await run_in_threadpool(build_saved_bim_pdf,record,kind)
+    except (ValueError,TypeError) as exc:
+        raise HTTPException(status_code=409, detail="Saved BIM report evidence is incomplete or inconsistent") from exc
+    audited = await record_engineering_activity(user,record,action="report.bim_generated",
+        entity_type="bim_validation" if kind=="validation" else "bim_coordination",file_id=file_id,
+        metadata={"format":"pdf","method":record["result"]["method"]})
+    return Response(content=content,media_type="application/pdf",headers={
+        "Content-Disposition":f'attachment; filename="krafzen-bim-{kind}-{record_id}.pdf"',
+        "Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff",
+        "X-Krafzen-Audit-Recorded":str(audited).lower(),
+    })
+
+
+@router.get("/projects/{project_id}/spatial-screens/{screen_id}/report.pdf")
+async def download_saved_coordination_pdf(project_id: UUID,screen_id: UUID,user: dict=Depends(require_auth)):
+    return await _saved_bim_report("bim_spatial_screenings",str(screen_id),str(project_id),user,"coordination")
+
+
+@router.get("/files/{file_id}/validations/{validation_id}/report.pdf")
+async def download_saved_validation_pdf(file_id: UUID,validation_id: UUID,user: dict=Depends(require_auth)):
+    record = await get_file(str(file_id),user)
+    if not record or str(record.get("file_type","")).lower()!="ifc":
+        raise HTTPException(status_code=404, detail="IFC model not found")
+    return await _saved_bim_report("bim_model_validations",str(validation_id),str(record["project_id"]),user,"validation",str(file_id))
