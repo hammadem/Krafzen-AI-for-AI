@@ -138,3 +138,16 @@ def test_duplicate_component_name_rejected():
     from app.services.ifc_component_authoring import parse_component_clause,validate_components
     c=parse_component_clause(COMPONENT_CLAUSES[0])
     with pytest.raises(ValueError):validate_components([c,dict(c,name="c1")])
+
+
+def test_named_room_mesh_bounds_and_declared_quantities(tmp_path):
+    from app.services.ifc_source_query import query_file
+    spec=parse_layout_brief(BRIEF)["spec"]
+    raw,_=build_space_ifc(spec,2.8)
+    path=tmp_path/"spaces.ifc";path.write_bytes(raw)
+    report=query_file(str(path),{"mode":"room_dimensions","entity_class":"IfcSpace","element_name":"reception"})
+    assert report["geometry_status"]=="mesh_local_axis_aligned_bounds"
+    assert report["local_geometry_extents_m"]==pytest.approx({"x":4.6,"y":3.6,"z":2.8})
+    assert any(q["name"]=="NetFloorArea" and q["value"]==pytest.approx(16.56) for q in report["declared_quantities"])
+    assert report["declared_storeys"][0]["name"]=="Concept level"
+    assert query_file(str(path),{"mode":"room_dimensions","element_name":"not a room"})["status"]=="not_found_or_ambiguous"
