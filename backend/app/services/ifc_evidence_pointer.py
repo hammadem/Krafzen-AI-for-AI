@@ -74,18 +74,37 @@ def vector(key,ctx):
             float(unknown),float(unknown and ctx["count"] and not has_match),
             float(schema),float(inventory),float(entity),float(entity and ctx["unsupported"])]
 
+# Scope vocabulary is deliberately narrow. A class name plus a count keyword
+# is not enough to answer e.g. a floor-, material-, time- or fire-rated subset.
+COUNT_SCOPE=set("how many what is the exact total count for of give me report number instances instance product products occurrences occurrence are there in this reference model source evidence table recorded here please tally tell declared present class type only from".split())
+SCHEMA_SCOPE=set("what which is the ifc schema version release standard file does this reference model source evidence table declare declared recorded report give tell me please".split())
+INVENTORY_SCOPE=set("what which list show report give tell me please all the entity entities classes class names product products types categories occur present recorded declared are in this reference model source file evidence table".split())
+
+def scoped_words(question,strip_class=False):
+    if not re.fullmatch(r"[A-Za-z0-9_\s?.!,\-]+",question) or "\n" in question or "\r" in question:
+        return None
+    text=CLASSES.sub(" ",question) if strip_class else question
+    return set(re.findall(r"[a-z0-9_]+",text.casefold()))
+
 def guarded_key(ctx):
     """Strict scope guard: never accept guessed class or unsupported requests."""
     if ctx["unsupported"] or ctx["multiple"] or ctx["missing"]:
         return "@unknown"
     # Class references combined with schema/inventory requests are ambiguous.
     if ctx["schema"] and not (ctx["count"] or ctx["inventory"] or ctx["explicit"]):
-        return "@schema"
+        tokens=scoped_words(ctx["question"])
+        return "@schema" if tokens is not None and tokens<=SCHEMA_SCOPE else "@unknown"
     if ctx["inventory"] and not (ctx["count"] or ctx["schema"] or ctx["explicit"]):
-        return "@inventory"
+        tokens=scoped_words(ctx["question"])
+        return "@inventory" if tokens is not None and tokens<=INVENTORY_SCOPE else "@unknown"
     if not ctx["count"] or ctx["schema"] or ctx["inventory"]:
         return "@unknown"
-    matches=ctx["matched"] if ctx["explicit"] else ctx["phrases"]
+    if not ctx["explicit"]:
+        return "@unknown"  # Do not confuse a human class alias with exact IFC occurrence semantics.
+    tokens=scoped_words(ctx["question"],strip_class=True)
+    if tokens is None or not tokens<=COUNT_SCOPE:
+        return "@unknown"
+    matches=ctx["matched"]
     return next(iter(matches)) if len(matches)==1 else "@unknown"
 
 def answer_value(key,evidence):
