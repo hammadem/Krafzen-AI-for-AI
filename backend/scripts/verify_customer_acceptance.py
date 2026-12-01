@@ -208,7 +208,6 @@ def main():
             generated_ifc_id=model_answer["file_id"]
             generated_query=check(client.post(base+"/bim/files/"+generated_ifc_id+"/query",headers=headers,json={"mode":"count","entity_class":"IfcWall"})).json()
             assert generated_query["result"]["match_count"]==8 and generated_query["source_sha256"]==model_answer["source_sha256"]
-            import json
             floors=generated_query["result"]["storeys"]
             assert len(floors)==1 and floors[0]["name"]
             named=check(client.post(base+"/bim/files/"+generated_ifc_id+"/query",headers=headers,json={"mode":"count","entity_class":"IfcWall","storey_name":floors[0]["name"]})).json()["result"]
