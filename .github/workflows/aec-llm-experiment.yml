@@ -9,7 +9,7 @@ permissions:
 jobs:
   train:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       HF_HUB_DISABLE_TELEMETRY: '1'
       TOKENIZERS_PARALLELISM: 'false'
@@ -24,10 +24,10 @@ jobs:
           pip install --index-url https://download.pytorch.org/whl/cpu torch==2.6.0
           pip install transformers==4.51.3 peft==0.15.2 accelerate==1.6.0 ifcopenshell==0.9.0.post1 requests==2.34.2 huggingface-hub==0.36.2
       - name: Fit adapter and compare held-out reference answers
-        run: python backend/scripts/finetune_aec_llm.py --output-dir /tmp/krafzen-llm-experiment --steps 128 --independent-revit
+        run: python backend/scripts/finetune_aec_llm.py --output-dir /tmp/krafzen-llm-experiment --steps 512 --independent-revit --numeric-augmentation
       - uses: actions/upload-artifact@v4
         with:
           name: aec-llm-experimental-adapter
           path: /tmp/krafzen-llm-experiment
-          retention-days: 7
+          retention-days: 14
           if-no-files-found: error
