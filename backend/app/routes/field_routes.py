@@ -189,7 +189,7 @@ async def create_field_observation_note(
         raise HTTPException(status_code=503, detail="Observation note could not be saved") from exc
     if not response or not response.data:
         raise HTTPException(status_code=503, detail="Observation note not saved")
-    return await saved_with_activity(user,response.data[0],action="field.note_created",entity_type="field_note",metadata={"inspection_id":str(inspection_id)})
+    return await saved_with_activity(user,response.data[0],action="field.note_created",entity_type="field_note",project_id=inspection["project_id"],metadata={"inspection_id":str(inspection_id)})
 
 
 @router.get("/inspections/{inspection_id}/notes")
