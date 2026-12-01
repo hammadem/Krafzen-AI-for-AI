@@ -10,6 +10,7 @@ from app.db.queries.file_queries import get_file
 from app.db.queries.project_queries import get_project
 from app.db.supabase_client import db
 from app.middlewares.auth import require_auth
+from app.services.engineering_activity import saved_with_activity,record_engineering_activity
 from app.services.asbuilt_service import MAX_DXF_BYTES, compare_dxf_bytes
 from app.services.asbuilt_pdf_service import generate_asbuilt_comparison_pdf
 from app.utils.storage_service import storage_service
@@ -124,7 +125,7 @@ async def compare_project_drawings(
         raise HTTPException(status_code=503, detail="Comparison could not be persisted") from exc
     if not response or not response.data:
         raise HTTPException(status_code=503, detail="Comparison was not saved")
-    return response.data[0]
+    return await saved_with_activity(user,response.data[0],action="asbuilt.comparison_created",entity_type="asbuilt_comparison",metadata={"original_file_id":original_id,"revised_file_id":revised_id,"method":result["method"]})
 
 
 @router.get("/projects/{project_id}/comparisons")
@@ -197,6 +198,7 @@ async def download_saved_comparison_pdf(
         ) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail="As-built PDF unavailable") from exc
+    audited=await record_engineering_activity(user,record,action="report.asbuilt_generated",entity_type="asbuilt_comparison",metadata={"format":"pdf"})
     return Response(
         content=content,
         media_type="application/pdf",
@@ -205,6 +207,7 @@ async def download_saved_comparison_pdf(
                 f'attachment; filename="krafzen_asbuilt_{comparison_id}.pdf"'
             ),
             "Cache-Control": "no-store",
+            "X-Krafzen-Audit-Recorded":str(audited).lower(),
             "X-Content-Type-Options": "nosniff",
         },
     )
