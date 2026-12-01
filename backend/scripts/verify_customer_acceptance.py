@@ -208,6 +208,19 @@ def main():
             generated_ifc_id=model_answer["file_id"]
             generated_query=check(client.post(base+"/bim/files/"+generated_ifc_id+"/query",headers=headers,json={"mode":"count","entity_class":"IfcWall"})).json()
             assert generated_query["result"]["match_count"]==8 and generated_query["source_sha256"]==model_answer["source_sha256"]
+            import json
+            floors=generated_query["result"]["storeys"]
+            assert len(floors)==1 and floors[0]["name"]
+            named=check(client.post(base+"/bim/files/"+generated_ifc_id+"/query",headers=headers,json={"mode":"count","entity_class":"IfcWall","storey_name":floors[0]["name"]})).json()["result"]
+            by_guid=check(client.post(base+"/bim/files/"+generated_ifc_id+"/query",headers=headers,json={"mode":"count","entity_class":"IfcWall","storey_guid":floors[0]["guid"]})).json()["result"]
+            assert named["match_count"]==by_guid["match_count"] and named["selected_storey"]["guid"]==floors[0]["guid"]
+            question="How many walls are on floor "+json.dumps(floors[0]["name"])+" in this model?"
+            floor_answer=check(client.post(base+"/chat/project-file-query",headers=headers,json={"session_id":sid,"question":question})).json()
+            assert floor_answer["file_id"]==generated_ifc_id and floor_answer["source_sha256"]==model_answer["source_sha256"]
+            check(client.post(base+"/chat/project-file-query",headers=other,json={"session_id":sid,"question":question}),404)
+            missing=check(client.post(base+"/bim/files/"+generated_ifc_id+"/query",headers=headers,json={"mode":"count","entity_class":"IfcWall","storey_name":"Nonexistent QA floor"})).json()["result"]
+            assert missing["status"]=="not_found_or_ambiguous" and missing["match_count"] is None
+            note("Source storeys","Named storey matches explicit GlobalId filter; chat retains source hash; absent storey is not a zero-count result")
             check(client.post(base+"/chat/project-file-query",headers=other,json=model_request),404)
             generated_mesh=check(client.get(base+"/bim/files/"+generated_ifc_id+"/mesh",headers=headers)).json()
             assert len(generated_mesh["mesh"]["elements"])==10
