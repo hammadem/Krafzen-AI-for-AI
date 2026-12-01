@@ -295,9 +295,10 @@ export default function WorkspaceLayout() {
   const [drawingEvidence,setDrawingEvidence]=useState<ChatDrawingEvidence|null>(null);
   const [evidenceError,setEvidenceError]=useState("");
   const [evidenceLoading,setEvidenceLoading]=useState(false);
+  const [hiddenCadLayers,setHiddenCadLayers]=useState<string[]>([]);
   useEffect(()=>{
-    setDrawingEvidence(null);setEvidenceError("");setEvidenceLoading(false);
-    if(activeTab!=="layers"||!activeMessage?.id||!activeMessage.imageUrl||!session?.access_token)return;
+    setDrawingEvidence(null);setEvidenceError("");setEvidenceLoading(false);setHiddenCadLayers([]);
+    if(!activeMessage?.id||!activeMessage.imageUrl||!session?.access_token)return;
     const controller=new AbortController();
     setEvidenceLoading(true);
     void fetchChatDrawingEvidence(activeMessage.id,session.access_token,controller.signal).then(data=>{
@@ -306,15 +307,20 @@ export default function WorkspaceLayout() {
       if(!controller.signal.aborted)setEvidenceError(error instanceof Error?error.message:"Drawing evidence unavailable.");
     }).finally(()=>{if(!controller.signal.aborted)setEvidenceLoading(false);});
     return()=>controller.abort();
-  },[activeTab,activeMessage?.id,activeMessage?.imageUrl,session?.access_token,user?.userId]);
+  },[activeMessage?.id,activeMessage?.imageUrl,session?.access_token,user?.userId]);
   const currentEvidence=drawingEvidence?.message_id===activeMessage?.id?drawingEvidence:null;
+  const nativeEvidence=currentEvidence?.mode==="native_measured"?currentEvidence:null;
+  const measured=nativeEvidence?.geometry;
+  const nativeBounds=nativeEvidence?.bounds;
+  const isNativePreview=!!nativeBounds&&nativeBounds.length===4&&nativeBounds.every(Number.isFinite)&&nativeBounds[2]>nativeBounds[0]&&nativeBounds[3]>nativeBounds[1];
+
 
 
   const handleRasterExport = async (format:'DXF'|'DWG') => {
     if(!lastImage||exportBusy||!session?.access_token)return;
     setExportBusy(true);setActionError("");
     try{
-      const blob=await downloadDesignFile(lastImage,format==='DXF'?'dxf':'dwg',activeMessage?.content,session.access_token);
+      const blob=await downloadDesignFile(lastImage,format==='DXF'?'dxf':'dwg',activeMessage?.content,session.access_token,undefined,activeMessage?.id);
       const url=URL.createObjectURL(blob), link=document.createElement('a');
       link.href=url;link.download="design_"+currentSessionId+"."+format.toLowerCase();
       document.body.appendChild(link);link.click();link.remove();
@@ -821,7 +827,7 @@ export default function WorkspaceLayout() {
                                   const { data: { session } } = await supabase.auth.getSession();
                                   const token = session?.access_token;
 
-                                  const blob = await downloadDxf(message.imageUrl!, message.content, token);
+                                  const blob = await downloadDxf(message.imageUrl!, message.content, token,message.id);
                                   const url = window.URL.createObjectURL(blob);
                                   const link = document.createElement('a');
                                   link.href = url;
@@ -865,7 +871,9 @@ export default function WorkspaceLayout() {
                                     message.imageUrl!,
                                     'dwg',
                                     message.content,
-                                    token
+                                    token,
+                                    undefined,
+                                    message.id
                                   );
                                   const url = window.URL.createObjectURL(blob);
                                   const link = document.createElement('a');
@@ -944,13 +952,19 @@ export default function WorkspaceLayout() {
                 {lastImage ? (
                   <>
                     {canvasViewMode === '2d' && (
-                      <img src={lastImage} alt="Generated raster design preview" className="workspace-drawing-svg" style={{objectFit:'contain',transform:`scale(${zoom/100})`}} />
+                      isNativePreview&&nativeBounds&&nativeEvidence?(
+                        <svg role="img" aria-label="Native measured CAD drawing" className="workspace-drawing-svg" viewBox={`${nativeBounds[0]} ${-nativeBounds[3]} ${nativeBounds[2]-nativeBounds[0]} ${nativeBounds[3]-nativeBounds[1]}`} style={{transform:`scale(${zoom/100})`,background:"#081522"}}>
+                          {nativeEvidence.layers.filter(l=>!hiddenCadLayers.includes(l.name)).map(layer=><g key={layer.name} data-cad-layer={layer.name} stroke={layer.name==="DOORS"?"#86efac":layer.name==="WINDOWS"?"#93c5fd":"#67e8f9"} fill="none" strokeWidth={Math.max(nativeBounds[2]-nativeBounds[0],nativeBounds[3]-nativeBounds[1])/350}>
+                            {layer.shapes?.map((shape,i)=>shape.kind==="poly"?(shape.closed?<polygon key={shape.handle||i} points={shape.points.map(p=>p[0]+","+(-p[1])).join(" ")}/>:<polyline key={shape.handle||i} points={shape.points.map(p=>p[0]+","+(-p[1])).join(" ")}/>):shape.kind==="circle"?<circle key={shape.handle||i} cx={shape.center[0]} cy={-shape.center[1]} r={shape.radius}/>:<text key={shape.handle||i} x={shape.point[0]} y={-shape.point[1]} fontSize={shape.height} transform={`rotate(${-shape.rotation} ${shape.point[0]} ${-shape.point[1]})`} stroke="none" fill="#cbd5e1">{shape.text}</text>)}
+                          </g>)}
+                        </svg>
+                      ):<img src={lastImage} alt="Generated raster design preview" className="workspace-drawing-svg" style={{objectFit:'contain',transform:`scale(${zoom/100})`}} />
                     )}
                     {canvasViewMode === 'code' && (
                       <div className="w-full h-full p-6 overflow-auto text-sm text-gray-200 space-y-3">
                         <h2 className="font-semibold">Saved design message</h2>
                         <p className="whitespace-pre-wrap break-words">{activeMessage?.content||"No saved message text."}</p>
-                        <p>Source: generated raster. No verified entity coordinates, layer inventory or measured dimensions.</p>
+                        <p>{nativeEvidence?nativeEvidence.limitations:"Source: generated raster. No verified entity coordinates, layer inventory or measured dimensions."}</p>
                         <Link className="underline" href="/workspace/cad">Open measured CAD tools</Link>
                       </div>
                     )}
@@ -1126,10 +1140,10 @@ export default function WorkspaceLayout() {
 
         <div className="workspace-canvas-footer">
           <div className="stats">
-            <span>Area: <strong>{lastImage ? 'Not measured' : '--'}</strong></span>
-            <span>Perimeter: <strong>{lastImage ? 'Not measured' : '--'}</strong></span>
-            <span>Walls: <strong>{lastImage ? 'Not verified' : '--'}</strong></span>
-            <span>Openings: <strong>{lastImage ? 'Not verified' : '--'}</strong></span>
+            <span>Area: <strong>{measured?measured.interior_clear_area_m2.toFixed(2)+' m² clear':lastImage?'Not measured':'--'}</strong></span>
+            <span>Perimeter: <strong>{measured?(2*(measured.exterior_width_m+measured.exterior_length_m)).toFixed(2)+' m exterior':lastImage?'Not measured':'--'}</strong></span>
+            <span>Walls: <strong>{measured?measured.wall_thickness_m.toFixed(3)+' m thick':lastImage?'Not verified':'--'}</strong></span>
+            <span>Openings: <strong>{measured?measured.openings.length+' specified':lastImage?'Not verified':'--'}</strong></span>
           </div>
           <div className="compliance">
             <span className="dot"></span>
@@ -1169,6 +1183,7 @@ export default function WorkspaceLayout() {
               <p>Saved design: {currentSession?.title||"New design"}</p>
               <p className="text-xs text-gray-400">State explicit units and design requirements in your prompt. Project metadata, scale and measured geometry are managed in the linked project and CAD tools.</p>
               <Link className="underline" href="/workspace/projects">Manage projects</Link>
+              <p className="text-xs text-gray-400">Measured CAD in this workspace: <code>room Kitchen width 12 ft length 10 ft wall 200 mm; door south at 1 m width 900 mm</code>. Select the saved drawing and type <code>/edit set width to 6 m</code> to save a revision.</p>
               <div className="workspace-param-label">Raster conversion format</div>
               <div className="workspace-seg" role="group" aria-label="Raster conversion format">
                 {(['DXF','DWG'] as const).map(format=><button key={format} type="button" className={`workspace-seg-btn ${outputFormat===format?'active':''}`} aria-pressed={outputFormat===format} onClick={()=>setOutputFormat(format)}>{format}</button>)}
@@ -1186,7 +1201,7 @@ export default function WorkspaceLayout() {
               {evidenceError&&<p role="alert" className="text-red-300">{evidenceError}</p>}
               {currentEvidence?.layers.length ? <>
                 <p className="text-xs text-amber-300">{currentEvidence.limitations}</p>
-                <div className="space-y-1" aria-label="Actual export layer inventory">{currentEvidence.layers.map(layer=><div key={layer.name} className="flex justify-between gap-2 text-xs"><span>{layer.name}</span><span>{layer.entity_count} entities</span></div>)}</div>
+                <div className="space-y-1" aria-label="Actual export layer inventory">{currentEvidence.layers.map(layer=><div key={layer.name} className="flex justify-between gap-2 text-xs"><label className="flex gap-1 items-center">{nativeEvidence&&<input type="checkbox" aria-label={layer.name} checked={!hiddenCadLayers.includes(layer.name)} onChange={e=>{const checked=e.currentTarget.checked;setHiddenCadLayers(old=>checked?old.filter(n=>n!==layer.name):[...old,layer.name]);}}/>}{layer.name}</label><span>{layer.entity_count} entities</span></div>)}</div>
               </>:<p>{currentEvidence?.limitations||"Generated images contain pixels, not an independently verified CAD layer inventory. Inspect actual imported or measured CAD geometry."}</p>}
               <Link href="/workspace/reviews" className="underline">Review source drawings</Link>
               <Link href="/workspace/models" className="underline block">Inspect IFC geometry</Link>
