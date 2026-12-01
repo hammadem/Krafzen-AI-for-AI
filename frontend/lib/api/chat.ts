@@ -49,9 +49,9 @@ export async function sendChatMessage(
     }
 
     const reference = /^\/reference(?:\s|$)/i.test(message.trim());
-    const projectFile=/^\/(?:drawing|model)(?:\s|$)/i.test(message.trim());
+    const projectFile=/^\/(?:drawing|model|ifc)(?:\s|$)/i.test(message.trim());
     if ((reference||projectFile) && !sessionId) throw new Error("Open a saved design session first.");
-    const body: Record<string, unknown> = projectFile?{session_id:sessionId,question:message.trim()}:reference
+    const body: Record<string, unknown> = projectFile?{session_id:sessionId,question:message.trim(),...(previousImageUrl?{previous_image_url:previousImageUrl}:{})}:reference
         ? {session_id:sessionId, question:message.trim().replace(/^\/reference\s*/i,"")}
         : { message, history };
     if (!reference&&!projectFile) {
