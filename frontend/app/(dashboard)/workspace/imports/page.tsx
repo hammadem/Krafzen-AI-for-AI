@@ -6,9 +6,10 @@ import { AlertCircle, FileUp, Loader2, RefreshCw } from "lucide-react";
 import FilesPanel from "@/components/FilesPanel";
 import ImportRuntimeEvidence from "@/components/ImportRuntimeEvidence";
 import { useAuth } from "@/context/AuthContext";
-import { getAllProjects } from "@/lib/api/api";
+import { createJob, getAllJobs, getAllProjects } from "@/lib/api/api";
 
-type ImportProject = { id: string; title?: string | null; input_text?: string | null };
+type ImportProject = { id: string; input_text?: string | null };
+type ImportJob = { id: string; status?: string | null; transcript?: string | null };
 
 function rows<T>(input: unknown, keys: string[]): T[] {
     if (Array.isArray(input)) return input as T[];
@@ -25,14 +26,21 @@ export default function ImportsPage() {
     const { user } = useAuth();
     const [projects, setProjects] = useState<ImportProject[]>([]);
     const [projectId, setProjectId] = useState("");
+    const [jobs, setJobs] = useState<ImportJob[]>([]);
+    const [jobId, setJobId] = useState("");
     const [loadingProjects, setLoadingProjects] = useState(false);
+    const [loadingJobs, setLoadingJobs] = useState(false);
+    const [creating, setCreating] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [reloadProjects, setReloadProjects] = useState(0);
+    const [reloadJobs, setReloadJobs] = useState(0);
 
     useEffect(() => {
         if (!user?.access_token || !user.userId) {
             setProjects([]);
             setProjectId("");
+            setJobs([]);
+            setJobId("");
             return;
         }
         let active = true;
@@ -48,8 +56,8 @@ export default function ImportsPage() {
                 found.push(...batch);
                 if (batch.length < 100) {
                     setProjects(found);
-                    const requested=new URLSearchParams(window.location.search).get("project");
-                    setProjectId(prior=>found.some(p=>p.id===requested)?requested!:found.some(p=>p.id===prior)?prior:found.length===1?found[0].id:"");
+                    setProjectId((prior) => found.some((item) => item.id === prior)
+                        ? prior : found[0]?.id || "");
                     return;
                 }
             }
@@ -65,6 +73,58 @@ export default function ImportsPage() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [user?.access_token, user?.userId, reloadProjects]);
 
+    useEffect(() => {
+        if (!user?.access_token || !projectId) {
+            setJobs([]);
+            setJobId("");
+            return;
+        }
+        let active = true;
+        setLoadingJobs(true);
+        setJobs([]);
+        setJobId("");
+        setError(null);
+        const load = async () => {
+            const result = await getAllJobs(user, projectId);
+            if (!active) return;
+            if (!result.ok) throw new Error(result.error?.message || "Cannot load project jobs.");
+            const list = rows<ImportJob>(result.data, ["jobs", "data", "items"]);
+            setJobs(list);
+            setJobId(list[0]?.id || "");
+        };
+        void load().catch((cause: unknown) => {
+            if (active) setError(cause instanceof Error ? cause.message : "Cannot load project jobs.");
+        }).finally(() => {
+            if (active) setLoadingJobs(false);
+        });
+        return () => { active = false; };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [user?.access_token, projectId, reloadJobs]);
+
+    const createImportJob = async () => {
+        if (!user?.access_token || !projectId || creating) return;
+        setCreating(true);
+        setError(null);
+        try {
+            // Client may only enqueue jobs; it cannot claim a job is completed.
+            const result = await createJob(user, {
+                project_id: projectId,
+                status: "queued",
+                transcript: "",
+                error_message: null,
+            });
+            if (!result.ok) throw new Error(result.error?.message || "Cannot create an import job.");
+            const created = result.data as unknown as ImportJob | null;
+            if (!created?.id) throw new Error("Server did not return the created job ID.");
+            setJobs((prior) => [created, ...prior.filter((item) => item.id !== created.id)]);
+            setJobId(created.id);
+        } catch (cause) {
+            setError(cause instanceof Error ? cause.message : "Cannot create an import job.");
+        } finally {
+            setCreating(false);
+        }
+    };
+
     return (
         <div className="flex-1 overflow-y-auto p-6 sm:p-8 text-white">
             <div className="max-w-4xl space-y-6">
@@ -72,13 +132,13 @@ export default function ImportsPage() {
                     <div>
                         <h1 className="text-2xl font-semibold">CAD / BIM Imports</h1>
                         <p className="mt-1 text-sm text-[#94a3b8]">
-                            Upload drawings, models and documents directly into a project.
+                            Upload scanned DXF drawings or IFC models to an existing project job.
                         </p>
                     </div>
                     <button
                         type="button"
-                        onClick={() => setReloadProjects(x=>x+1)}
-                        disabled={loadingProjects}
+                        onClick={() => { setReloadProjects((x) => x + 1); setReloadJobs((x) => x + 1); }}
+                        disabled={loadingProjects || loadingJobs}
                         className="inline-flex items-center gap-2 rounded-lg border border-white/15 px-3 py-2 text-sm disabled:opacity-40"
                     >
                         <RefreshCw className="h-4 w-4" /> Refresh
@@ -89,7 +149,7 @@ export default function ImportsPage() {
                     Supported: ASCII DXF and DWG (25 MB), IFC (40 MB), PDF, DOCX, XLSX, CSV,
                     PNG/JPEG/WebP images and ZIP packages (25 MB each). The backend
                     scans, validates, extracts source metadata and stores every file
-                    in the selected project. Document text/metadata extraction and optional local image OCR do not constitute verified engineering measurements.
+                    in the selected project job. Document text/metadata extraction and optional local image OCR do not constitute verified engineering measurements.
                     DWG imports require a native converter and malware scanner; output is a genuine DXF with source provenance. Revit models can be imported through the local RVT-to-IFC bridge below. Native server RVT conversion and sovereign-tenant imports remain unavailable.
                 </div>
 
@@ -108,7 +168,7 @@ export default function ImportsPage() {
                         <section className="space-y-4 rounded-xl border border-white/10 bg-white/5 p-5">
                             <div className="flex items-center gap-2">
                                 <FileUp className="h-5 w-5 text-[#54e3b5]" />
-                                <h2 className="font-semibold">Choose a project</h2>
+                                <h2 className="font-semibold">Select project and import job</h2>
                             </div>
 
                             {loadingProjects ? (
@@ -127,22 +187,42 @@ export default function ImportsPage() {
                                             onChange={(e) => setProjectId(e.target.value)}
                                             className="w-full rounded-lg border border-white/20 bg-[#0f172a] p-2"
                                         >
-                                            <option value="">Choose a project</option>
                                             {projects.map((project) => (
                                                 <option key={project.id} value={project.id}>
-                                                    {project.title || project.input_text?.trim() || "Untitled project"}
+                                                    {project.input_text?.trim() || project.id.slice(0, 8)}
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </label>
+                                    <label className="text-sm">
+                                        <span className="block mb-2">Import job</span>
+                                        <select aria-label="Job for import" value={jobId}
+                                            onChange={(e) => setJobId(e.target.value)}
+                                            disabled={loadingJobs || jobs.length === 0}
+                                            className="w-full rounded-lg border border-white/20 bg-[#0f172a] p-2 disabled:opacity-50"
+                                        >
+                                            {jobs.length === 0 && <option value="">No jobs yet</option>}
+                                            {jobs.map((job) => (
+                                                <option key={job.id} value={job.id}>
+                                                    {job.id.slice(0, 8)} ({job.status || "unknown"})
                                                 </option>
                                             ))}
                                         </select>
                                     </label>
                                 </div>
                             )}
+                            <button type="button" disabled={!projectId || loadingJobs || creating}
+                                onClick={() => void createImportJob()}
+                                className="rounded-lg bg-[#54e3b5] px-4 py-2 text-sm font-semibold text-[#062417] disabled:opacity-40"
+                            >
+                                {creating ? "Creating…" : "New import job"}
+                            </button>
                         </section>
 
-                        {projectId && !loadingProjects && (
+                        {jobId && !loadingJobs && (
                             <section className="rounded-xl border border-white/10 bg-white/5 p-5">
-                                <h2 className="font-semibold mb-3">Project files</h2>
-                                <FilesPanel key={(user?.userId||"")+":"+projectId} projectId={projectId} />
+                                <h2 className="font-semibold mb-3">Files in selected job</h2>
+                                <FilesPanel key={jobId} jobId={jobId} />
                             </section>
                         )}
                     </>
