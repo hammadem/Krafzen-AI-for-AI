@@ -18,7 +18,7 @@ vi.mock("@/lib/api/api", () => ({
     getAllProjects, getAllJobs, createJob,
 }));
 vi.mock("@/components/FilesPanel", () => ({
-    default: ({ projectId }: { projectId: string }) => <div data-testid="import-file-panel">{projectId}</div>,
+    default: ({ jobId }: { jobId: string }) => <div data-testid="import-file-panel">{jobId}</div>,
 }));
 
 describe("Workspace Imports", () => {
@@ -35,13 +35,14 @@ describe("Workspace Imports", () => {
         });
     });
 
-    it("lists real projects and exposes direct project upload", async () => {
+    it("lists real project jobs and exposes the selected import panel", async () => {
         render(<ImportsPage />);
         expect(await screen.findByRole("heading", { name: /CAD \/ BIM Imports/i })).toBeInTheDocument();
-        await waitFor(() => expect(screen.getByTestId("import-file-panel")).toHaveTextContent("project-1"));
+        await waitFor(() => expect(screen.getByTestId("import-file-panel")).toHaveTextContent("job-1"));
         expect(screen.getByLabelText("Project for import")).toHaveValue("project-1");
-        expect(getAllJobs).not.toHaveBeenCalled();
-        expect(screen.queryByLabelText("Job for import")).not.toBeInTheDocument();
+        expect(getAllJobs).toHaveBeenCalledWith(
+            { userId: "user-1", access_token: "auth-token" }, "project-1"
+        );
     });
 
     it("shows actual capability responses without pretending uploads are verified", async () => {
@@ -52,14 +53,15 @@ describe("Workspace Imports", () => {
         expect(apiClient).toHaveBeenCalledWith("GET","/api/v1/files/capabilities",{userId:"user-1",access_token:"auth-token"});
     });
 
-    it("does not select an arbitrary project or create a job before upload",async()=>{
-        getAllProjects.mockResolvedValueOnce({ok:true,data:[{id:"project-1",title:"Residence"},{id:"project-2",title:"Clinic"}]});
-        render(<ImportsPage/>);
-        expect(await screen.findByRole("option",{name:"Clinic"})).toBeInTheDocument();
-        expect(screen.queryByTestId("import-file-panel")).not.toBeInTheDocument();
-        fireEvent.change(screen.getByLabelText("Project for import"),{target:{value:"project-2"}});
-        expect(await screen.findByTestId("import-file-panel")).toHaveTextContent("project-2");
-        expect(createJob).not.toHaveBeenCalled();
+    it("creates a queued import job and immediately selects it", async () => {
+        render(<ImportsPage />);
+        await screen.findByTestId("import-file-panel");
+        fireEvent.click(screen.getByRole("button", { name: "New import job" }));
+        await waitFor(() => expect(screen.getByTestId("import-file-panel")).toHaveTextContent("job-2"));
+        expect(createJob).toHaveBeenCalledWith(
+            { userId: "user-1", access_token: "auth-token" },
+            { project_id: "project-1", status: "queued", transcript: "", error_message: null }
+        );
     });
 
     it("shows API errors instead of rendering fake project data", async () => {
