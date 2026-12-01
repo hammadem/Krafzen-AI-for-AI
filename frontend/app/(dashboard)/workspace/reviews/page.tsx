@@ -6,15 +6,16 @@ import Link from "next/link";
 import { ClipboardCheck, RefreshCw, ZoomIn, ZoomOut } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import {
-    getAllProjects, getProjectFiles, getDrawingRedlines,
+    getAllProjects, getAllJobs, getAllFiles, getDrawingRedlines,
     createDrawingRedline, updateDrawingRedline,
 } from "@/lib/api/api";
 import { getApiBaseUrl } from "@/lib/api/utils";
 import DrawingFindingsPanel from "@/components/cad/DrawingFindingsPanel";
 import SymbolCropPreview from "@/components/cad/SymbolCropPreview";
 
-type Project = { id: string; title?: string | null; input_text?: string | null };
-type Drawing = { id: string; name?: string | null; file_type: string; version?:number };
+type Project = { id: string; input_text?: string | null };
+type Job = { id: string };
+type Drawing = { id: string; name?: string | null; file_type: string };
 type Kind = "comment" | "line" | "arrow" | "rectangle" | "highlight";
 type Severity = "info" | "low" | "medium" | "high" | "critical";
 type Redline = {
@@ -65,8 +66,8 @@ export default function ReviewsPage() {
             }
             if (active) {
                 setProjects(projectsFound);
-                const requested=new URLSearchParams(window.location.search).get("project");
-                setProjectId(current=>projectsFound.some(p=>p.id===current)?current:projectsFound.some(p=>p.id===requested)?requested!:projectsFound.length===1?projectsFound[0].id:"");
+                setProjectId((current) => projectsFound.some((p) => p.id === current)
+                    ? current : projectsFound[0]?.id || "");
             }
         }
         void load().catch((cause: unknown) => {
@@ -81,15 +82,22 @@ export default function ReviewsPage() {
             setDrawings([]); setFileId(""); return;
         }
         let active = true;
-        setDrawings([]); setError(null);
+        setDrawings([]); setFileId(""); setError(null);
         async function load() {
-            const response=await getProjectFiles(user,projectId);
-            if(!response.ok)throw Error(response.error?.message||"Cannot load drawings");
-            const found=items<Drawing>(response.data).filter(f=>f.file_type.toLowerCase()==="dxf");
-            if(active){
-                const requested=new URLSearchParams(window.location.search).get("file");
-                setDrawings(found);
-                setFileId(current=>found.some(f=>f.id===current)?current:found.some(f=>f.id===requested)?requested!:found.length===1?found[0].id:"");
+            const response = await getAllJobs(user, projectId);
+            if (!response.ok) throw new Error(response.error?.message || "Cannot read project jobs");
+            const jobs = items<Job>(response.data);
+            if (jobs.length > 100) throw new Error("More than 100 project jobs; refine project history before review");
+            const found: Drawing[] = [];
+            for (const job of jobs) {
+                const files = await getAllFiles(user, job.id);
+                if (!files.ok) throw new Error(files.error?.message || "Cannot load drawings");
+                found.push(...items<Drawing>(files.data).filter((f) => f.file_type.toLowerCase() === "dxf"));
+            }
+            if (active) {
+                const unique = [...new Map(found.map((f) => [f.id, f])).values()];
+                setDrawings(unique);
+                setFileId(unique[0]?.id || "");
             }
         }
         void load().catch((cause: unknown) => {
@@ -238,21 +246,21 @@ export default function ReviewsPage() {
                     <>
                         <section className="rounded-xl border border-white/10 p-5 space-y-3">
                             <label className="block text-sm">Project
-                                <select aria-label="Review project" value={projectId} onChange={(e) => {if(e.target.value===projectId)return;setProjectId(e.target.value);setFileId("");setDrawings([]);}}
+                                <select aria-label="Review project" value={projectId} onChange={(e) => setProjectId(e.target.value)}
                                     className="mt-2 w-full rounded-lg border border-white/20 bg-slate-900 p-2">
-                                    <option value="">{projects.length?"Choose a project":"No projects"}</option>
-                                    {projects.map((p) => <option key={p.id} value={p.id}>{p.title || p.input_text || "Untitled project"}</option>)}
+                                    {projects.length === 0 && <option value="">No projects</option>}
+                                    {projects.map((p) => <option key={p.id} value={p.id}>{p.input_text || p.id}</option>)}
                                 </select>
                             </label>
                             <label className="block text-sm">DXF drawing
                                 <select aria-label="Review drawing" value={fileId} onChange={(e) => setFileId(e.target.value)}
                                     className="mt-2 w-full rounded-lg border border-white/20 bg-slate-900 p-2">
-                                    <option value="">{drawings.length?"Choose a drawing":"No DXF drawings"}</option>
-                                    {drawings.map((f) => <option key={f.id} value={f.id}>{f.name || "Untitled drawing"} · v{f.version||1}</option>)}
+                                    {drawings.length === 0 && <option value="">No imported DXF</option>}
+                                    {drawings.map((f) => <option key={f.id} value={f.id}>{f.name || f.id}</option>)}
                                 </select>
                             </label>
                             {drawings.length === 0 && (
-                                <p className="text-sm text-slate-400">Add a DXF drawing through <Link className="underline" href={"/workspace/imports"+(projectId?"?project="+encodeURIComponent(projectId):"")}>Imports</Link>.</p>
+                                <p className="text-sm text-slate-400">Import a scanned DXF file through <Link className="underline" href="/workspace/imports">Imports</Link>.</p>
                             )}
                         </section>
                         <DrawingFindingsPanel user={user} fileId={fileId} onSaved={()=>setReload(v=>v+1)}/>

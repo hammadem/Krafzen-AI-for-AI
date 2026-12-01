@@ -1,7 +1,7 @@
 "use client";
 import {useState} from "react";
-import {importRevitBridge,importProjectRevitBridge} from "@/lib/api/api";
-export default function RevitBridgeImport({user,jobId,projectId,onSaved}:{user:User|null;jobId?:string;projectId?:string;onSaved:()=>void}){
+import {importRevitBridge} from "@/lib/api/api";
+export default function RevitBridgeImport({user,jobId,onSaved}:{user:User|null;jobId:string;onSaved:()=>void}){
  const [rvt,setRvt]=useState<File|null>(null),[ifc,setIfc]=useState<File|null>(null);
  const [confirmed,setConfirmed]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState(""),[error,setError]=useState("");
  async function submit(){
@@ -10,7 +10,7 @@ export default function RevitBridgeImport({user,jobId,projectId,onSaved}:{user:U
   try{
    if(!rvt.name.toLowerCase().endsWith(".rvt")||!ifc.name.toLowerCase().endsWith(".ifc")||
       [rvt,ifc].some(f=>!f.size||f.size>40*1024*1024))throw Error("Select original RVT and actual exported IFC, each at most 40 MB.");
-   const r=projectId?await importProjectRevitBridge(user,projectId,rvt,ifc):await importRevitBridge(user,jobId!,rvt,ifc);
+   const r=await importRevitBridge(user,jobId,rvt,ifc);
    if(!r.ok)throw Error(r.error?.message||"Revit bridge import failed");
    setMessage("IFC parsed and saved. RVT/IFC hashes recorded; source relationship is user-declared.");onSaved();
   }catch(e){setError(e instanceof Error?e.message:"Import failed");}

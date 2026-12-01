@@ -1,8 +1,8 @@
 import ModelsPage from "@/app/(dashboard)/workspace/models/page";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
-const { getAllProjects, getAllJobs, getProjectFiles, getIfcModelSummary, getIfcSpatialScreens, createIfcSpatialScreen, createIfcNativeCoordination } = vi.hoisted(() => ({
-    getAllProjects: vi.fn(), getAllJobs: vi.fn(), getProjectFiles: vi.fn(),
+const { getAllProjects, getAllJobs, getAllFiles, getIfcModelSummary, getIfcSpatialScreens, createIfcSpatialScreen, createIfcNativeCoordination } = vi.hoisted(() => ({
+    getAllProjects: vi.fn(), getAllJobs: vi.fn(), getAllFiles: vi.fn(),
     getIfcModelSummary: vi.fn(), getIfcSpatialScreens: vi.fn(),
     createIfcSpatialScreen: vi.fn(), createIfcNativeCoordination: vi.fn(),
 }));
@@ -14,7 +14,7 @@ vi.mock("@/context/AuthContext", () => ({
 }));
 
 vi.mock("@/lib/api/api", () => ({
-    getAllProjects, getAllJobs, getProjectFiles, getIfcModelSummary,
+    getAllProjects, getAllJobs, getAllFiles, getIfcModelSummary,
     getIfcSpatialScreens, createIfcSpatialScreen, createIfcNativeCoordination, getFileSignedUrl: vi.fn(),
 }));
 
@@ -26,7 +26,7 @@ describe("Real IFC model inspector", () => {
         getAllJobs.mockReset().mockResolvedValue({
             ok: true, data: [{ id: "job-1" }]
         });
-        getProjectFiles.mockReset().mockResolvedValue({
+        getAllFiles.mockReset().mockResolvedValue({
             ok: true, data: [{ id: "ifc-1", name: "warehouse.ifc", file_type: "ifc" }]
         });
         getIfcSpatialScreens.mockReset().mockResolvedValue({ ok: true, data: [] });
@@ -66,7 +66,7 @@ describe("Real IFC model inspector", () => {
 
 
     it("requires coordinate confirmation before saving real IFC spatial candidates", async () => {
-        getProjectFiles.mockResolvedValueOnce({
+        getAllFiles.mockResolvedValueOnce({
             ok: true, data: [
                 { id: "ifc-1", name: "architecture.ifc", file_type: "ifc" },
                 { id: "ifc-2", name: "mep.ifc", file_type: "ifc" },
@@ -92,7 +92,6 @@ describe("Real IFC model inspector", () => {
         });
         render(<ModelsPage />);
         await screen.findAllByRole("option", { name: "mep.ifc" });
-        fireEvent.change(screen.getByLabelText("IFC model"),{target:{value:"ifc-1"}});
         const second = screen.getByLabelText("Coordination IFC model");
         fireEvent.change(second, { target: { value: "ifc-2" } });
         const run = screen.getByRole("button", { name: "Screen and save potential overlaps" });
@@ -107,7 +106,7 @@ describe("Real IFC model inspector", () => {
     });
 
     it("runs native source geometry coordination with an explicit clearance", async () => {
-        getProjectFiles.mockResolvedValueOnce({
+        getAllFiles.mockResolvedValueOnce({
             ok: true, data: [
                 { id: "ifc-1", name: "architecture.ifc", file_type: "ifc" },
                 { id: "ifc-2", name: "mep.ifc", file_type: "ifc" },
@@ -127,7 +126,6 @@ describe("Real IFC model inspector", () => {
         getIfcSpatialScreens.mockResolvedValue({ ok: true, data: [saved] });
         render(<ModelsPage />);
         await screen.findAllByRole("option", { name: "mep.ifc" });
-        fireEvent.change(screen.getByLabelText("IFC model"),{target:{value:"ifc-1"}});
         fireEvent.change(screen.getByLabelText("Coordination IFC model"), { target: { value: "ifc-2" } });
         const run = screen.getByRole("button", { name: "Run native clash and clearance analysis" });
         expect(run).toBeDisabled();

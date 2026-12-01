@@ -17,7 +17,7 @@ describe("Projects components", () => {
 
         expect(screen.getByText(/Your Projects/i)).toBeInTheDocument();
         expect(
-            screen.getByText(/Manage drawings, models, reviews and project evidence./i)
+            screen.getByText(/Manage and organize your AI-generated CAD designs./i)
         ).toBeInTheDocument();
         expect(screen.getByPlaceholderText(/Search projects.../i)).toBeInTheDocument();
         expect(screen.getByText(/Start a Project/i)).toBeInTheDocument();

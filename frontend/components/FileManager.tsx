@@ -28,7 +28,7 @@ import {
 import { useAuth } from "@/context/AuthContext";
 import { useApiResource } from "@/hooks/useApiResource";
 import {
-    getAllFiles, getProjectFiles,
+    getAllFiles,
     deleteAFile,
     renameAFile,
     getFileSignedUrl,
@@ -119,7 +119,7 @@ function iconFor(fileType: string) {
     return FileIcon;
 }
 
-export default function FileManager({ jobId, projectId }: { jobId?: string; projectId?: string }) {
+export default function FileManager({ jobId }: { jobId: string }) {
     const { user } = useAuth();
 
     const {
@@ -130,7 +130,7 @@ export default function FileManager({ jobId, projectId }: { jobId?: string; proj
         refetch,
         setData,
     } = useApiResource<FileDetails[]>({
-        fetcher: (u) => projectId ? getProjectFiles(u,projectId) : getAllFiles(u,jobId!),
+        fetcher: (u) => getAllFiles(u, jobId),
         select: (raw) => {
             if (Array.isArray(raw)) return raw as unknown as FileDetails[];
             if (raw && typeof raw === "object" && "files" in raw) {
@@ -140,8 +140,7 @@ export default function FileManager({ jobId, projectId }: { jobId?: string; proj
             return [];
         },
         fallback: [],
-        enabled: !!(projectId||jobId),
-        resourceKey:projectId||jobId,
+        enabled: !!jobId,
     });
 
     // Per-row transient UI state
