@@ -1,0 +1,191 @@
+"""Native measured CAD through the existing chat workspace.
+
+No new screen, provider calls or schema migration. Source binding is recorded
+in server-authored file metadata and the persisted preview hash. An image is
+never used to infer the dimensions of a native drawing.
+"""
+import base64
+from hashlib import sha256
+from io import BytesIO
+from uuid import uuid4
+
+from fastapi import HTTPException
+from fastapi.concurrency import run_in_threadpool
+from PIL import Image, ImageDraw, ImageFont
+from PIL.PngImagePlugin import PngInfo
+
+from app.db.supabase_client import db
+from app.db.queries.file_queries import create_file
+from app.db.queries.project_queries import get_project
+from app.routes.asbuilt_routes import _read_dxf
+from app.services.project_source_service import resolve_project_source
+from app.services.parametric_cad_service import build_room_dxf
+from app.services.dxf_layer_viewer import inspect_drawing
+from app.services.room_interpretation import parse_explicit_room
+from app.services.cad_command_service import propose_room_edit
+from app.services.chat_history_service import chat_history_service
+from app.utils.storage_service import storage_service
+
+NATIVE_PREFIX = "NATIVE MEASURED CAD — "
+NATIVE_METHOD = "parametric_room_v1"
+
+
+def command_kind(command):
+    """Reserve only explicit measured CAD commands; normal prompts stay unchanged."""
+    text=command.strip()
+    lower=text.lower()
+    if lower.startswith("/cad "):
+        return "create",text[5:].strip()
+    if lower.startswith("/edit "):
+        return "edit",text[6:].strip()
+    if lower.startswith("room ") and " width " in lower and " length " in lower:
+        return "create",text
+    return None,None
+
+
+def make_preview(raw, geometry):
+    report=inspect_drawing(raw)
+    x0,y0,x1,y1=report["bounds"]
+    scale=min(850/max(x1-x0,1e-6),550/max(y1-y0,1e-6))
+    cx,cy=(x0+x1)/2,(y0+y1)/2
+    def pixel(p):return (500+(p[0]-cx)*scale,360-(p[1]-cy)*scale)
+    image=Image.new("RGB",(1000,760),"white")
+    draw=ImageDraw.Draw(image)
+    try:
+        label=ImageFont.truetype("DejaVuSans.ttf",20)
+        small=ImageFont.truetype("DejaVuSans.ttf",16)
+    except OSError:
+        label=ImageFont.load_default(size=20);small=ImageFont.load_default(size=16)
+    colors={"WALLS":"#172554","DOORS":"#047857","WINDOWS":"#0369a1","JAMBS":"#475569","NOTES":"#334155"}
+    draw.text((25,24),"MEASURED CAD CONCEPT — REVIEW REQUIRED",font=label,fill="black")
+    for layer in report["layers"]:
+        color=colors.get(layer["name"],"#475569")
+        for shape in layer["shapes"]:
+            kind=shape["kind"]
+            if kind=="poly":
+                pts=[pixel(p) for p in shape["points"]]
+                if shape["closed"]:pts.append(pts[0])
+                draw.line(pts,fill=color,width=3)
+            elif kind=="circle":
+                x,y=pixel(shape["center"]);radius=shape["radius"]*scale
+                draw.ellipse((x-radius,y-radius,x+radius,y+radius),outline=color,width=2)
+            elif kind=="text":
+                draw.text(pixel(shape["point"]),shape["text"],font=small,fill=color)
+    draw.text((25,665),f"Exterior: {geometry['exterior_width_m']:.3f} m × {geometry['exterior_length_m']:.3f} m | wall {geometry['wall_thickness_m']:.3f} m",font=label,fill="black")
+    draw.text((25,700),"Partial XY preview. Native DXF contains exact geometry and dimension entities.",font=small,fill="black")
+    draw.text((25,725),"Not a construction drawing or compliance approval.",font=small,fill="black")
+    out=BytesIO()
+    info=PngInfo()
+    # Unique preview identity makes two otherwise identical revisions distinct.
+    info.add_text("KrafzenSourceNonce",uuid4().hex)
+    image.save(out,format="PNG",pnginfo=info)
+    return "data:image/png;base64,"+base64.b64encode(out.getvalue()).decode("ascii")
+
+
+async def owned_message(message_id,user):
+    context=await chat_history_service.get_assistant_message_context(str(message_id),user["user_id"])
+    if not context:
+        raise HTTPException(status_code=404,detail="Saved drawing not found")
+    result=await run_in_threadpool(lambda:db.table("chat_messages").select("id,session_id,image_url,content")
+        .eq("id",str(message_id)).eq("session_id",context["session_id"]).limit(1).execute())
+    rows=result.data or []
+    if not rows or not rows[0].get("image_url"):
+        raise HTTPException(status_code=404,detail="Saved drawing not found")
+    return context,rows[0]
+
+
+async def native_source(context,row,user):
+    """Fail closed if native metadata, project, image or bytes do not agree."""
+    if not str(row.get("content") or "").startswith(NATIVE_PREFIX):
+        return None
+    pid=context.get("project_id")
+    if not pid:
+        raise HTTPException(status_code=409,detail="Native drawing project link unavailable")
+    project=await get_project(pid,user)
+    if not project or project.get("workspace_id"):
+        raise HTTPException(status_code=404,detail="Native drawing project unavailable")
+    digest=sha256(row["image_url"].encode("utf-8")).hexdigest()
+    result=await run_in_threadpool(lambda:db.table("files").select("*")
+        .eq("project_id",pid).eq("file_type","dxf")
+        .eq("import_metadata->>chat_session_id",context["session_id"])
+        .eq("import_metadata->>chat_preview_sha256",digest).limit(2).execute())
+    rows=result.data or []
+    if len(rows)!=1 or rows[0].get("archived_at"):
+        raise HTTPException(status_code=409,detail="Native drawing source is missing, archived or ambiguous")
+    source=rows[0]
+    meta=source.get("import_metadata") or {}
+    if meta.get("generation_method")!=NATIVE_METHOD or meta.get("engineering_accuracy_verified") is not False or meta.get("requires_professional_review") is not True:
+        raise HTTPException(status_code=409,detail="Native drawing provenance unavailable")
+    raw=await _read_dxf(str(source["id"]),pid,user)
+    if sha256(raw).hexdigest()!=meta.get("source_sha256"):
+        raise HTTPException(status_code=409,detail="Native drawing integrity mismatch")
+    return source,raw
+
+
+async def previous_native_source(session_id,previous_image,user):
+    history=await chat_history_service.get_session_messages(session_id,limit=100)
+    messages=history.get("messages",[])
+    for row in reversed(messages):
+        if row.get("role")!="assistant" or not row.get("image_url"):
+            continue
+        if previous_image and row["image_url"]!=previous_image:
+            continue
+        context,record=await owned_message(row["id"],user)
+        result=await native_source(context,record,user)
+        if result is None:
+            break
+        return result[0]
+    raise HTTPException(status_code=422,detail="Select a saved native measured room drawing before using /edit.")
+
+
+async def create_chat_native(command_kind,command,session_id,project_id,user,previous_image=None):
+    project=await get_project(project_id,user)
+    if not project or project.get("archived_at") or project.get("workspace_id"):
+        raise HTTPException(status_code=409,detail="An active personal project is required for native CAD")
+    parent=None
+    try:
+        if command_kind=="edit":
+            parent=await previous_native_source(session_id,previous_image,user)
+            if str(parent["project_id"])!=project_id:
+                raise HTTPException(status_code=404,detail="Source drawing not in current project")
+            spec,_=await run_in_threadpool(propose_room_edit,parent["import_metadata"],command)
+        else:
+            spec,_=await run_in_threadpool(parse_explicit_room,command)
+        raw,geometry=await run_in_threadpool(lambda:build_room_dxf(name=spec["room_name"],
+            width_m=spec["exterior_width_m"],length_m=spec["exterior_length_m"],
+            wall_thickness_m=spec["wall_thickness_m"],openings=spec["openings"]))
+        preview=await run_in_threadpool(make_preview,raw,geometry)
+    except ValueError as exc:
+        raise HTTPException(status_code=422,detail="Complete explicit measurements and supported geometry required. Use: room Kitchen width 12 ft length 10 ft wall 200 mm; door south at 1 m width 900 mm. For edits: /edit set width to 6 m.") from exc
+    geometry.update(source_sha256=sha256(raw).hexdigest(),chat_session_id=session_id,
+        chat_preview_sha256=sha256(preview.encode("utf-8")).hexdigest())
+    if parent:
+        geometry.update(parent_file_id=str(parent["id"]),parent_source_sha256=parent["import_metadata"]["source_sha256"])
+    job_id=await resolve_project_source(user,project_id=project_id)
+    uid=str(user["user_id"])
+    path=f"{uid}/{project_id}/generated/{job_id}/chat_{uuid4().hex}.dxf"
+    client,bucket,region=storage_service.resolve_target_bucket_and_client(None)
+    if region!="global":
+        raise HTTPException(status_code=503,detail="Native CAD storage unavailable")
+    try:
+        await run_in_threadpool(lambda:client.storage.from_(bucket).upload(path=path,file=raw,
+            file_options={"content-type":"application/dxf","upsert":"false"}))
+    except Exception as exc:
+        raise HTTPException(status_code=503,detail="Native CAD storage unavailable") from exc
+    try:
+        record=await create_file({"job_id":job_id,"project_id":project_id,"bucket":bucket,"path":path,
+            "file_type":"dxf","mime_type":"application/dxf","size_bytes":len(raw),
+            "name":geometry["room_name"]+".dxf","import_metadata":geometry,
+            "version":int(parent.get("version") or 1)+1 if parent else 1},user)
+        if not record or not record.get("id") or record.get("error"):
+            raise RuntimeError("Native drawing metadata unavailable")
+    except Exception as exc:
+        try:await run_in_threadpool(lambda:client.storage.from_(bucket).remove([path]))
+        except Exception:pass
+        raise HTTPException(status_code=503,detail="Native drawing persistence unavailable") from exc
+    summary=NATIVE_PREFIX+("Revision saved; original retained. " if parent else "Drawing saved. ")+(
+        f"{geometry['room_name']}: exterior {geometry['exterior_width_m']:.3f} × {geometry['exterior_length_m']:.3f} m; wall {geometry['wall_thickness_m']:.3f} m. "
+        f"Clear area {geometry['interior_clear_area_m2']:.3f} m². "
+        "Review geometry and dimensions before use. No compliance or engineering approval. "
+        "Use /edit set width to 6 m (or length, wall thickness, opening commands) to create a revision.")
+    return summary,preview

@@ -31,13 +31,15 @@ class ChatResponse(BaseModel):
     remaining_minutes: float  # Legacy field
     request_balance: dict[str, Any] | None = None  # New request-based balance
     compliance: dict[str, Any] | None = None  # Present when jurisdiction requests US IRC screening
-    generation_mode: Literal["live", "synthetic_qa"] = "live"
+    generation_mode: Literal["live", "synthetic_qa", "native_measured"] = "live"
 
 class DxfRequest(BaseModel):
+    message_id: UUID | None = None
     image_url: str
     prompt: str | None = None
 
 class DesignFileRequest(BaseModel):
+    message_id: UUID | None = None
     image_url: str
     file_type: str  # "dxf" | "dwg"
     prompt: str | None = None

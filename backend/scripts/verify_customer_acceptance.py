@@ -162,7 +162,42 @@ def main():
             assert set(QA_LAYERS).issubset({e.dxf.layer for e in parsed.modelspace()})
             assert len(parsed.modelspace().query("DIMENSION")) == 2
             assert not parsed.audit().errors
+            evidence_path=base+"/chat/message/"+result["message_id"]+"/drawing-evidence"
+            drawing_evidence=check(client.get(evidence_path,headers=headers)).json()
+            assert drawing_evidence["mode"]=="synthetic_qa" and drawing_evidence["engineering_accuracy_verified"] is False
+            from collections import Counter
+            assert {x["name"]:x["entity_count"] for x in drawing_evidence["layers"]}==dict(Counter(e.dxf.layer for e in parsed.modelspace()))
+            check(client.get(evidence_path,headers=other),404)
+            check(client.get(evidence_path),401)
             note("Synthetic QA","Credential-free chat fixture persisted and reopened; native layered DXF with metre units and dimensions parsed; cross-account denial; no live AI or compliance claim")
+            # Same original chat API, actual prompt-dependent geometry and source-bound revisions.
+            measured=check(client.post(base+"/chat/generate",headers=headers,json={
+                "session_id":sid,"message":"room Kitchen width 12 ft length 10 ft wall 200 mm; door south at 1 m width 900 mm"})).json()
+            assert measured["generation_mode"]=="native_measured" and measured["compliance"] is None
+            measured_path=base+"/chat/message/"+measured["message_id"]+"/drawing-evidence"
+            original=check(client.get(measured_path,headers=headers)).json()
+            assert original["geometry"]["exterior_width_m"]==3.6576
+            assert original["geometry"]["exterior_length_m"]==3.048
+            assert original["mode"]=="native_measured" and original["insunits"]==6
+            assert {"WALLS","DOORS","DIMENSIONS"}.issubset({l["name"] for l in original["layers"]})
+            export_payload={"image_url":measured["image_url"],"message_id":measured["message_id"],"file_type":"dxf"}
+            actual=check(client.post(base+"/chat/design-file",headers=headers,json=export_payload)).content
+            from hashlib import sha256
+            assert sha256(actual).hexdigest()==original["source_sha256"]
+            doc=ezdxf.read(io.StringIO(actual.decode("utf-8")))
+            assert doc.units==6 and len(doc.modelspace().query("DIMENSION"))==2
+            check(client.post(base+"/chat/design-file",headers=other,json=export_payload),404)
+            check(client.post(base+"/chat/design-file",headers=headers,json={**export_payload,"image_url":uri}),409)
+            check(client.post(base+"/chat/generate",headers=headers,json={"session_id":sid,"message":"/cad room Incomplete width 4 m length 3 m"}),422)
+            revised=check(client.post(base+"/chat/generate",headers=headers,json={"session_id":sid,
+                 "message":"/edit set width to 5 m","previous_image_url":measured["image_url"]})).json()
+            updated=check(client.get(base+"/chat/message/"+revised["message_id"]+"/drawing-evidence",headers=headers)).json()
+            assert updated["geometry"]["exterior_width_m"]==5 and updated["file_id"]!=original["file_id"]
+            assert check(client.get(measured_path,headers=headers)).json()["source_sha256"]==original["source_sha256"]
+            check(client.get(measured_path,headers=other),404)
+            assert check(client.post(base+"/chat/design-file",headers=headers,json=export_payload)).content==actual
+            note("Original CAD chat","Real measured prompt creates native CAD, same canvas source inventory and exact download, source-linked edit, no invented dimensions and original bytes retained")
+
         finally:
             settings.QA_SYNTHETIC_GENERATION = original_qa
 
