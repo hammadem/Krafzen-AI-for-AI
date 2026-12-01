@@ -55,7 +55,7 @@ export async function sendChatMessage(
         || /^(?:which|list) (?:walls|slabs|doors|windows|rooms|spaces|columns|beams|stairs|roofs|elements|mep elements) (?:are missing|missing) property "/i.test(message.trim())
         || /^(?:inspect|show dimensions (?:in|of)|extract dimensions (?:from|of)) (?:this drawing|the drawing|")/i.test(message.trim())
         || /^(?:what is|show|calculate) (?:the )?total (?:net|gross) (?:slab|space|floor) area\b/i.test(message.trim());
-    const projectFile=/^\/(?:drawing|model|ifc)(?:\s|$)/i.test(message.trim())||naturalSource;
+    const projectFile=/^\/(?:drawing|model|ifc|calc)(?:\s|$)/i.test(message.trim())||naturalSource;
     if ((reference||projectFile) && !sessionId) throw new Error("Open a saved design session first.");
     const body: Record<string, unknown> = projectFile?{session_id:sessionId,question:message.trim(),...(previousImageUrl?{previous_image_url:previousImageUrl}:{})}:reference
         ? {session_id:sessionId, question:message.trim().replace(/^\/reference\s*/i,"")}
