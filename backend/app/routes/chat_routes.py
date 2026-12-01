@@ -690,7 +690,7 @@ async def answer_reference_question(request: ReferenceRequest, user_data: dict =
 
 class ProjectFileQuestion(BaseModel):
     session_id: UUID
-    question: str = Field(min_length=1,max_length=1000)
+    question: str = Field(min_length=1,max_length=8000)
     previous_image_url: str | None = None
 
 
