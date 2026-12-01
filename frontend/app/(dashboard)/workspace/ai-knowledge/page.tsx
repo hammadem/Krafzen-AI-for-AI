@@ -2,7 +2,7 @@
 import Link from "next/link";
 import {useApiResource} from "@/hooks/useApiResource";
 import {getAecModelRegistry} from "@/lib/api/api";
-type Independent={correct:number;total:number;baseline_correct:number;macro_f1?:number;scope:string;source_url:string;license:string;limitation:string;class_results?:{label:string;correct:number;total:number}[]};
+type Independent={correct:number;total:number;baseline_correct?:number|null;macro_f1?:number;scope:string;source_url:string;license:string;limitation:string;class_results?:{label:string;correct:number;total:number}[]};
 type Model={name:string;mode:string;runtime_available:boolean;training_count?:number;evaluation_count?:number;correct?:number;baseline_correct?:number;accepted_count?:number;accepted_correct?:number;class_results?:{label:string;correct:number;total:number}[];scope:string;workspace_path?:string;workflow_run?:string;artifact?:string;artifact_retention_days?:number;source_sha256?:string;optimizer_steps?:number;previous_adapter_correct?:number;development_count?:number;selected_candidate?:string;development_macro_f1?:Record<string,number>;independent_evaluation?:Independent};
 type Source={name:string;url:string;license:string;commercial_use:string;format:string;category:string;processing:string;training_use:string;version:string};
 type Reference={dataset_id:string;title:string;schema:string;source_url:string;sha256:string;license:string};
@@ -30,11 +30,11 @@ export default function AiKnowledge(){
  {m.accepted_count!==undefined&&<div className="text-sm space-y-1"><p>Raw top-choice accuracy: {m.correct}/{m.evaluation_count}</p><p>Confidence threshold accepted: {m.accepted_count}/{m.evaluation_count}; correct among accepted: {m.accepted_correct}/{m.accepted_count}. Remaining crops were abstentions on this synthetic holdout.</p><p className="text-amber-200">Not validated on independent real-world drawings.</p></div>}
  {m.class_results&&<details className="text-sm"><summary>Per-class raw evaluation results</summary>{m.class_results.map(c=><p key={c.label}>{c.label.replaceAll("_"," ")}: {c.correct}/{c.total}</p>)}</details>}
  {m.optimizer_steps!==undefined&&<p>Optimizer steps: {m.optimizer_steps}; previous adapter: {m.previous_adapter_correct}/{m.evaluation_count}.</p>}
- {m.selected_candidate&&<p>Selected on {m.development_count} development rows: {m.selected_candidate.replaceAll("_"," ")}. No better candidate found.</p>}
+ {m.selected_candidate&&<p>Selected on {m.development_count} development rows: {m.selected_candidate.replaceAll("_"," ")}.</p>}
  {m.development_macro_f1&&<details className="text-sm"><summary>Building-disjoint development macro F1</summary>{Object.entries(m.development_macro_f1).map(([k,v])=><p key={k}>{k.replaceAll("_"," ")}: {(v*100).toFixed(2)}%</p>)}</details>}
  {m.independent_evaluation&&<section className="rounded border border-amber-400/30 p-3 space-y-2 text-sm">
  <h3 className="font-semibold">Independent-source evaluation</h3>
- <p>{m.independent_evaluation.correct}/{m.independent_evaluation.total} correct ({(100*m.independent_evaluation.correct/m.independent_evaluation.total).toFixed(1)}%); baseline {m.independent_evaluation.baseline_correct}/{m.independent_evaluation.total}.</p>
+ <p>{m.independent_evaluation.correct}/{m.independent_evaluation.total} correct ({(100*m.independent_evaluation.correct/m.independent_evaluation.total).toFixed(1)}%){m.independent_evaluation.baseline_correct!=null&&<>; baseline {m.independent_evaluation.baseline_correct}/{m.independent_evaluation.total}</>}.</p>
  {m.independent_evaluation.macro_f1!==undefined&&<p>Macro F1: {(m.independent_evaluation.macro_f1*100).toFixed(1)}%</p>}
  {m.independent_evaluation.class_results?.map(c=><p key={c.label}>{c.label}: {c.correct}/{c.total}</p>)}
  <p>{m.independent_evaluation.scope}</p><p className="text-amber-200">{m.independent_evaluation.limitation}</p>
