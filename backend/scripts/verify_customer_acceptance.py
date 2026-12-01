@@ -819,6 +819,25 @@ def main():
             assert revision["result"]["method"]=="ifc_guid_mesh_revision_v1"
             assert revision["result"]["revision"]["counts"]=={"added_to_mesh":1,"removed_from_mesh":1}
             note("C","Actual bounded IFC revision comparison and saved evidence")
+            for saved in (clash,revision):
+                report_path=base+"/bim/projects/"+bp+"/spatial-screens/"+saved["id"]+"/report.pdf"
+                response=check(client.get(report_path,headers=headers))
+                pdf(response)
+                extracted=" ".join(page.extract_text() or "" for page in PdfReader(io.BytesIO(response.content)).pages)
+                assert saved["id"] in extracted and saved["result"]["method"] in extracted
+                assert all(source["sha256"] in extracted for source in saved["result"]["source_files"])
+                assert response.headers.get("X-Krafzen-Audit-Recorded")=="true"
+                check(client.get(report_path,headers=other),404)
+                check(client.get(base+"/bim/projects/"+p+"/spatial-screens/"+saved["id"]+"/report.pdf",headers=headers),404)
+            validation_path=base+"/bim/files/"+a+"/validations/"+diagnostic["id"]+"/report.pdf"
+            response=check(client.get(validation_path,headers=headers))
+            pdf(response)
+            extracted=" ".join(page.extract_text() or "" for page in PdfReader(io.BytesIO(response.content)).pages)
+            assert diagnostic["source_sha256"] in extracted and "PROFESSIONAL REVIEW REQUIRED" in extracted
+            check(client.get(validation_path,headers=other),404)
+            check(client.get(base+"/bim/files/"+b+"/validations/"+diagnostic["id"]+"/report.pdf",headers=headers),404)
+            note("BIM reports","Saved coordination, revision and validation PDFs parse, retain source hashes and enforce record/project/file access")
+
             assert clash["audit_recorded"] and diagnostic["audit_recorded"] and revision["audit_recorded"]
             events=check(client.get(base+"/dashboard/activity",headers=headers,params={"project_id":bp,"limit":100})).json()["events"]
             assert any(e["action"]=="bim.validation_created" and e["entity_id"]==diagnostic["id"] for e in events)
