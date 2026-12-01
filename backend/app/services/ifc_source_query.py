@@ -1,7 +1,7 @@
 """Bounded deterministic queries against an original IFC STEP model.
 
-Occurrence-level declared quantities/properties only. No estimated geometry,
-type-inherited defaults, code certification, or remote AI provider calls.
+Occurrence-level declared quantities/properties and bounded local space mesh extents.
+No type-inherited defaults, physical measurements, code certification or remote AI provider calls.
 """
 import json
 import math
@@ -9,7 +9,7 @@ import sys
 
 MAX_ROWS = 100
 MAX_SCAN = 100000
-CLASSES = {"IfcElement", "IfcWall", "IfcSlab", "IfcDoor", "IfcWindow", "IfcSpace", "IfcColumn", "IfcBeam", "IfcStair", "IfcRoof", "IfcDistributionElement"}
+CLASSES = {"IfcElement", "IfcWall", "IfcSlab", "IfcDoor", "IfcWindow", "IfcSpace", "IfcColumn", "IfcBeam", "IfcStair", "IfcRoof", "IfcDistributionElement", "IfcPipeSegment", "IfcDuctSegment", "IfcCableCarrierSegment", "IfcFlowTerminal", "IfcFlowFitting"}
 QUANTITY_VALUES = {
     "IfcQuantityLength": "LengthValue", "IfcQuantityArea": "AreaValue",
     "IfcQuantityVolume": "VolumeValue", "IfcQuantityCount": "CountValue",
@@ -70,12 +70,82 @@ def quantity_unit(q):
         return "project_declared"
     return f"{unit.is_a()}#{unit.id()}"
 
+def room_dimensions(model, req, storeys):
+    """Query one actual space. Bounds are local axis-aligned geometry extents, not inferred clear dimensions."""
+    import ifcopenshell.geom
+    name=req.get("element_name")
+    guid=req.get("element_guid")
+    if bool(name)==bool(guid) or (name and (not name.strip() or len(name)>160)):
+        raise ValueError("Select one room by exact name or GlobalId")
+    spaces=model.by_type("IfcSpace")
+    if len(spaces)>MAX_SCAN:
+        raise ValueError("Space inventory exceeds query budget")
+    matches=[e for e in spaces if (str(e.GlobalId)==guid if guid else same(e.Name,name))]
+    if len(matches)!=1:
+        return {"status":"not_found_or_ambiguous","match_count":None,"room_match_count":len(matches)}
+    space=matches[0]
+    floor_ids=declared_storeys(space)
+    response={"status":"answered","match_count":1,"element":brief(space),
+              "declared_storeys":[brief(e) for e in storeys if e.id() in floor_ids][:MAX_ROWS],
+              "limits":"Actual source IFC space mesh, when available; local axis-aligned extents are not necessarily clear width, length or height. Irregular, rotated or disconnected geometry can have different dimensions. Declared occurrence quantities are separate evidence. No physical measurement or compliance conclusion."}
+    rows=[]
+    seen=set()
+    for qset in definitions(space,"IfcElementQuantity"):
+        for q in qset.Quantities or ():
+            kind=str(q.is_a());attr=QUANTITY_VALUES.get(kind)
+            if not attr or q.id() in seen:
+                continue
+            if len(rows)>=MAX_ROWS:
+                response["quantities_truncated"]=True
+                break
+            val=primitive(getattr(q,attr,None))
+            if type(val) not in (int,float) or not math.isfinite(val) or val<0:
+                continue
+            seen.add(q.id())
+            rows.append({"set":str(qset.Name or "")[:120],"name":str(q.Name or "")[:120],"value":val,"type":kind,"unit":quantity_unit(q),"step_id":q.id()})
+        if response.get("quantities_truncated"):
+            break
+    response["declared_quantities"]=rows
+    response.setdefault("quantities_truncated",False)
+    response["local_geometry_extents_m"]=None
+    response["geometry_status"]="unavailable"
+    # Require one explicit project length unit, never assume metres for missing units.
+    projects=model.by_type("IfcProject")
+    if len(projects)!=1 or not getattr(projects[0],"UnitsInContext",None):
+        response["geometry_status"]="missing_or_ambiguous_project_units"
+        return response
+    units=[u for u in projects[0].UnitsInContext.Units if getattr(u,"UnitType",None)=="LENGTHUNIT"]
+    if len(units)!=1:
+        response["geometry_status"]="missing_or_ambiguous_project_units"
+        return response
+    if not getattr(space,"Representation",None):
+        return response
+    try:
+        settings=ifcopenshell.geom.settings()
+        settings.set("use-world-coords",False)
+        settings.set("convert-back-units",False)
+        shape=ifcopenshell.geom.create_shape(settings,space)
+        verts=shape.geometry.verts
+        if len(verts)<9 or len(verts)%3 or len(verts)>300000:
+            response["geometry_status"]="unsupported_or_over_budget"
+            return response
+        if not all(math.isfinite(v) and abs(v)<1e9 for v in verts):
+            return response
+        lo=[min(verts[i::3]) for i in range(3)]
+        hi=[max(verts[i::3]) for i in range(3)]
+        response["local_geometry_extents_m"]={"x":hi[0]-lo[0],"y":hi[1]-lo[1],"z":hi[2]-lo[2]}
+        response["geometry_status"]="mesh_local_axis_aligned_bounds"
+    except (RuntimeError,ValueError,AttributeError,TypeError):
+        pass
+    return response
+
+
 def query_file(path, req):
     import ifcopenshell
     model = ifcopenshell.open(path)
     mode = req["mode"]
     entity_class = req.get("entity_class","IfcElement")
-    if entity_class not in CLASSES or mode not in {"count","elements","properties","missing_property","quantity","storeys"}:
+    if entity_class not in CLASSES or mode not in {"count","elements","properties","missing_property","quantity","storeys","room_dimensions"}:
         raise ValueError("Unsupported query")
     result = {"method":"ifc_source_query_v1","schema":str(model.schema),"mode":mode,
               "entity_class":entity_class,"limits":"Explicit occurrence-level IFC declarations only; floor filter follows declared containment and aggregation; conflicting storeys are excluded and counted. No type inheritance, physical measurements or compliance conclusions."}
@@ -88,10 +158,12 @@ def query_file(path, req):
         raise ValueError("Conflicting storey selectors")
     if storey_name is not None and (not isinstance(storey_name,str) or not storey_name.strip() or len(storey_name)>160):
         raise ValueError("Invalid storey name")
-    if (storey_guid or storey_name is not None) and mode in {"storeys","properties"}:
+    if (storey_guid or storey_name is not None) and mode in {"storeys","properties","room_dimensions"}:
         raise ValueError("Unsupported storey filter")
     if mode == "storeys":
         return {**result,"status":"answered","match_count":len(storeys),"truncated":len(storeys)>MAX_ROWS}
+    if mode == "room_dimensions":
+        return {**result,**room_dimensions(model,req,storeys)}
     if mode == "properties":
         guid = req.get("element_guid")
         products = model.by_type("IfcProduct")

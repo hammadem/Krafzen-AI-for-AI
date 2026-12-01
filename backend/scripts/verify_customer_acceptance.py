@@ -197,6 +197,17 @@ def main():
             check(client.get(measured_path,headers=other),404)
             assert check(client.post(base+"/chat/design-file",headers=headers,json=export_payload)).content==actual
             note("Original CAD chat","Real measured prompt creates native CAD, same canvas source inventory and exact download, source-linked edit, no invented dimensions and original bytes retained")
+
+            calc_request={"session_id":sid,"question":"/calc beam span 6 m udl 10 kN/m E 200 GPa I 0.0003 m4"}
+            calculated=check(client.post(base+"/chat/project-file-query",headers=headers,json=calc_request)).json()
+            assert calculated["mode"]=="local_engineering_calculation" and "file_id" not in calculated
+            assert calculated["calculation"]["results"]["max_sagging_moment_Nm"]==45000
+            assert calculated["calculation"]["requires_professional_review"] is True
+            assert calculated["calculation_sha256"] in calculated["validated_response"]
+            assert any(m["id"]==calculated["message_id"] and calculated["calculation_sha256"] in m["content"] for m in check(client.get(base+"/chat/history/"+sid,headers=headers)).json()["messages"])
+            check(client.post(base+"/chat/project-file-query",headers=other,json=calc_request),404)
+            check(client.post(base+"/chat/project-file-query",headers=headers,json={**calc_request,"question":"/calc beam span 6 m"}),422)
+            note("Engineering calculation","Explicit beam statics computed and retained in owned project chat, incomplete inputs and cross-account access denied")
             layout_prompt="layout Chat Office; room A at x 0 m y 0 m width 5 m length 4 m wall 200 mm; room B at x 5 m y 0 m width 4 m length 4 m wall 200 mm"
             layout_chat=check(client.post(base+"/chat/generate",headers=headers,json={"session_id":sid,"message":layout_prompt})).json()
             assert layout_chat["generation_mode"]=="native_measured"
@@ -223,6 +234,25 @@ def main():
             check(client.post(base+"/chat/project-file-query",headers=other,json=model_request),404)
             generated_mesh=check(client.get(base+"/bim/files/"+generated_ifc_id+"/mesh",headers=headers)).json()
             assert len(generated_mesh["mesh"]["elements"])==10
+
+            dimensions=check(client.post(base+"/bim/files/"+generated_ifc_id+"/query",headers=headers,json={"mode":"room_dimensions","entity_class":"IfcSpace","element_name":"A"})).json()
+            assert dimensions["source_sha256"]==model_answer["source_sha256"]
+            assert dimensions["result"]["geometry_status"]=="mesh_local_axis_aligned_bounds"
+            assert abs(dimensions["result"]["local_geometry_extents_m"]["x"]-4.6)<1e-6
+            room_answer=check(client.post(base+"/chat/project-file-query",headers=headers,json={"session_id":sid,"question":"What are the dimensions of room \"A\" in this model?"})).json()
+            assert room_answer["file_id"]==generated_ifc_id and "local_geometry_extents_m" in room_answer["validated_response"]
+            note("IFC room dimensions","Actual source mesh extents and declared space quantities available from original chat")
+            component_request={**model_request,"question":"/ifc height 2.8 m; walls; column C1 at x 1 m y 1 m z 0 m width 300 mm length 300 mm height 2.8 m; beam B1 at x 0 m y 1 m z 2.8 m width 4 m length 300 mm height 400 mm; slab S1 at x 0 m y 0 m z -150 mm width 4 m length 4 m height 150 mm; pipe P1 from x 0 m y 1 m z 2 m along +x length 4 m diameter 50 mm wall 2 mm; duct D1 from x 1 m y 0 m z 2.3 m along +y length 3 m width 400 mm height 250 mm wall 2 mm"}
+            component_answer=check(client.post(base+"/chat/project-file-query",headers=headers,json=component_request)).json()
+            component_id=component_answer["file_id"]
+            assert component_id!=generated_ifc_id and component_answer["source_sha256"]!=model_answer["source_sha256"]
+            for kind,count in {"IfcColumn":1,"IfcBeam":1,"IfcSlab":1,"IfcDistributionElement":2}.items():
+                result=check(client.post(base+"/bim/files/"+component_id+"/query",headers=headers,json={"mode":"count","entity_class":kind})).json()
+                assert result["result"]["match_count"]==count and result["source_sha256"]==component_answer["source_sha256"]
+            components_mesh=check(client.get(base+"/bim/files/"+component_id+"/mesh",headers=headers)).json()
+            assert {e["ifc_type"] for e in components_mesh["mesh"]["elements"]}>={"IfcColumn","IfcBeam","IfcSlab","IfcPipeSegment","IfcDuctSegment"}
+            check(client.post(base+"/chat/project-file-query",headers=other,json=component_request),404)
+            check(client.post(base+"/chat/project-file-query",headers=headers,json={**component_request,"question":"/ifc height 2.8 m; pipe P1 from x 0 m y 1 m z 2 m along +x length 4 m diameter 50 mm wall 30 mm"}),422)
             layout_revision=check(client.post(base+"/chat/generate",headers=headers,json={"session_id":sid,"message":"/edit move room 2 to x 6 m y 0 m","previous_image_url":layout_chat["image_url"]})).json()
             updated_layout=check(client.get(base+"/chat/message/"+layout_revision["message_id"]+"/drawing-evidence",headers=headers)).json()
             assert updated_layout["geometry"]["rooms"][1]["x_m"]==6
@@ -727,6 +757,20 @@ def main():
             assert check(client.post(base+"/chat/design-file",headers=headers,json=payload)).content==editing_raw
             check(client.get(base+"/chat/message/"+opened["message_id"]+"/drawing-evidence",headers=other),404)
             note("Imported CAD chat","Actual scanned DXF opens in original canvas, exact original export, native text annotation persisted separately, units and access retained")
+            rectangle=check(client.post(base+"/chat/generate",headers=headers,json={"session_id":linked["id"],"message":'/entity rectangle from 0 0 to 4 3 drawing units layer "GEOMETRY"',"previous_image_url":annotated["image_url"]})).json()
+            offset=check(client.post(base+"/chat/generate",headers=headers,json={"session_id":linked["id"],"message":f'/entity offset line {editing_line.dxf.handle} by 0.5 drawing units',"previous_image_url":rectangle["image_url"]})).json()
+            offset_evidence=check(client.get(base+"/chat/message/"+offset["message_id"]+"/drawing-evidence",headers=headers)).json()
+            assert offset_evidence["insunits"]==6 and offset_evidence["geometry"]=={}
+            assert any(l["name"]=="GEOMETRY" and any(s.get("entity_type")=="LWPOLYLINE" for s in l["shapes"]) for l in offset_evidence["layers"])
+            revised_bytes=check(client.post(base+"/chat/design-file",headers=headers,json={"image_url":offset["image_url"],"message_id":offset["message_id"],"file_type":"dxf"})).content
+            revised_doc=ezdxf.read(io.StringIO(revised_bytes.decode()))
+            assert len(revised_doc.modelspace().query("LINE"))==2
+            assert any(tuple(e.dxf.start)==(0,0.5,0) and tuple(e.dxf.end)==(3,0.5,0) for e in revised_doc.modelspace().query("LINE"))
+            assert len(revised_doc.modelspace().query("LWPOLYLINE"))==1
+            assert check(client.post(base+"/chat/design-file",headers=headers,json=payload)).content==editing_raw
+            note("Native CAD tools","Real rectangle and parallel line offset persisted as native DXF entities in a new revision; original byte export unchanged")
+
+
 
             from PIL import Image,ImageDraw,ImageFont
             crop=Image.new("RGB",(1000,400),"white")

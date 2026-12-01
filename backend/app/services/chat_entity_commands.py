@@ -35,6 +35,27 @@ def parse_entity_command(command):
         data={"action":"rotate","handle":m[1],"angle_deg":float(m[2]),"x1":float(m[3]),"y1":float(m[4])}
     elif m:=re.fullmatch(r"scale "+HANDLE+r" by "+NUMBER+r" about "+NUMBER+r" "+NUMBER+r" drawing units",s,re.I):
         data={"action":"scale","handle":m[1],"factor":float(m[2]),"x1":float(m[3]),"y1":float(m[4])}
+    elif m:=re.fullmatch(r"arc at "+NUMBER+r" "+NUMBER+r" radius "+NUMBER+r" from "+NUMBER+r" to "+NUMBER+r" degrees drawing units layer "+QUOTED,s,re.I):
+        data={"action":"add_arc","x1":float(m[1]),"y1":float(m[2]),"radius":float(m[3]),"start_angle_deg":float(m[4]),"end_angle_deg":float(m[5]),"layer":json.loads(m[6])}
+    elif m:=re.fullmatch(r"rectangle from "+NUMBER+r" "+NUMBER+r" to "+NUMBER+r" "+NUMBER+r" drawing units layer "+QUOTED,s,re.I):
+        data={"action":"add_rectangle","x1":float(m[1]),"y1":float(m[2]),"x2":float(m[3]),"y2":float(m[4]),"layer":json.loads(m[5])}
+    elif m:=re.fullmatch(r"polyline (open|closed) from (.+) drawing units layer "+QUOTED,s,re.I):
+        vertices=re.split(r" to ",m[2],flags=re.I)
+        if not 2<=len(vertices)<=100:
+            raise ValueError("Enter two to 100 explicit XY vertices")
+        points=[]
+        for vertex in vertices:
+            pair=re.fullmatch(NUMBER+r" "+NUMBER,vertex)
+            if not pair:
+                raise ValueError("Each polyline vertex requires two explicit coordinates")
+            points.append([float(pair[1]),float(pair[2])])
+        data={"action":"add_polyline","points":points,"closed":m[1].lower()=="closed","layer":json.loads(m[3])}
+    elif m:=re.fullmatch(r"set line "+HANDLE+r" from "+NUMBER+r" "+NUMBER+r" to "+NUMBER+r" "+NUMBER+r" drawing units",s,re.I):
+        data={"action":"set_line","handle":m[1],"x1":float(m[2]),"y1":float(m[3]),"x2":float(m[4]),"y2":float(m[5])}
+    elif m:=re.fullmatch(r"offset line "+HANDLE+r" by "+NUMBER+r" drawing units",s,re.I):
+        data={"action":"offset_line","handle":m[1],"offset":float(m[2])}
+    elif m:=re.fullmatch(r"replace text "+HANDLE+r" with "+QUOTED,s,re.I):
+        data={"action":"replace_text","handle":m[1],"text":json.loads(m[2])}
     else:
         raise ValueError("Use an explicit handle, operation and drawing units")
     return EditOperation.model_validate(data).model_dump(exclude_none=True)

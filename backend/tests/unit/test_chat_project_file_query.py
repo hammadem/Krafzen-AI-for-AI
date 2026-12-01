@@ -71,3 +71,10 @@ def test_missing_property_question():
     assert (name,req.mode,req.entity_class,req.property_name,req.set_name)==("Office.ifc","missing_property","IfcWall","FireRating","Pset_WallCommon")
     with pytest.raises(ValueError):
         parse_file_question('How many walls on floor "Level 1" in "Office.ifc" other project')
+
+
+def test_exact_room_and_mep_questions():
+    kind,name,req=parse_file_question('What are the dimensions of room "Reception" in "Office.ifc"?')
+    assert (kind,name,req.mode,req.element_name)==("ifc","Office.ifc","room_dimensions","Reception")
+    _,_,req=parse_file_question('How many pipes are in this model?')
+    assert req.entity_class=="IfcPipeSegment" and req.mode=="count"
