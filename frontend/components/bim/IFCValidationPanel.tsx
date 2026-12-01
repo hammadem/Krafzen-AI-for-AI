@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { runIfcModelValidation, getIfcModelValidations } from "@/lib/api/api";
+import { runIfcModelValidation, getIfcModelValidations, getSavedBimPdf } from "@/lib/api/api";
 
 type Diagnostic = {category:string; severity:string; step_id:number|null; guid:string|null; ifc_type:string|null; message:string};
 type Element = {step_id:number; guid:string|null; ifc_type:string; name:string; container_name:string; declared_properties:Record<string,Record<string,unknown>>};
@@ -33,6 +33,18 @@ export default function IFCValidationPanel({user,fileId}:Props) {
         }catch(e){setError(e instanceof Error?e.message:"Validation failed");}
         finally{setBusy(false);}
     }
+    async function downloadPdf() {
+        if (busy || !selected || !user) return;
+        const reportId=selected.id;
+        setBusy(true);setError("");
+        try {
+            const blob=await getSavedBimPdf(user,"validation",fileId,reportId);
+            const url=URL.createObjectURL(blob);
+            const link=document.createElement("a");link.href=url;link.download="ifc-validation-"+reportId+".pdf";link.click();
+            setTimeout(()=>URL.revokeObjectURL(url),1000);
+        } catch(e) {setError(e instanceof Error?e.message:"IFC PDF download failed");}
+        finally {setBusy(false);}
+    }
     const r=selected?.result;
     const filtered=r?.element_inventory.filter(e=>[e.name,e.guid,e.ifc_type,e.container_name].some(v=>String(v||"").toLowerCase().includes(query.trim().toLowerCase())))||[];
     return <section className="space-y-3 rounded-xl border border-white/10 p-5">
@@ -54,6 +66,7 @@ export default function IFCValidationPanel({user,fileId}:Props) {
                 const url=URL.createObjectURL(new Blob([JSON.stringify(selected,null,2)],{type:"application/json"}));
                 const link=document.createElement("a");link.href=url;link.download=`ifc-validation-${selected.id}.json`;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
             }} className="text-sm underline">Download saved IFC validation evidence</button>
+            <button type="button" disabled={busy} onClick={()=>void downloadPdf()} className="block text-sm underline disabled:opacity-40">Download saved IFC validation report (PDF)</button>
             <h3 className="font-semibold">Observed finding categories</h3>
             {Object.entries(r.finding_counts).map(([k,v])=><p key={k} className="text-sm">{k.replaceAll("_"," ")}: {v}</p>)}
             <div className="max-h-64 overflow-auto space-y-2">
