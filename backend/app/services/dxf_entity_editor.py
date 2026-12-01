@@ -1,6 +1,7 @@
 """Source-bound native DXF revisions with bounded 2D entity operations."""
 from hashlib import sha256
 from io import StringIO
+from math import hypot, isfinite
 import json
 import re
 from typing import Literal
@@ -14,7 +15,7 @@ EDITABLE={"LINE","LWPOLYLINE","CIRCLE","ARC","TEXT"}
 
 class EditOperation(BaseModel):
     model_config=ConfigDict(extra="forbid",strict=True)
-    action: Literal["move","copy","delete","layer","add_line","add_circle","add_text","rotate","scale"]
+    action: Literal["move","copy","delete","layer","add_line","add_circle","add_text","rotate","scale","add_arc","add_rectangle","add_polyline","set_line","offset_line","replace_text"]
     handle: str|None=Field(default=None,pattern=r"^[0-9A-Fa-f]{1,16}$")
     dx: float|None=Field(default=None,ge=-1e6,le=1e6,allow_inf_nan=False)
     dy: float|None=Field(default=None,ge=-1e6,le=1e6,allow_inf_nan=False)
@@ -28,6 +29,11 @@ class EditOperation(BaseModel):
     angle_deg: float|None=Field(default=None,ge=-360,le=360,allow_inf_nan=False)
     factor: float|None=Field(default=None,gt=0,le=100,allow_inf_nan=False)
     layer: str|None=Field(default=None,min_length=1,max_length=80)
+    start_angle_deg: float|None=Field(default=None,ge=0,le=360,allow_inf_nan=False)
+    end_angle_deg: float|None=Field(default=None,ge=0,le=360,allow_inf_nan=False)
+    points: list[list[float]]|None=Field(default=None,min_length=2,max_length=100)
+    closed: bool|None=None
+    offset: float|None=Field(default=None,ge=-1e6,le=1e6,allow_inf_nan=False)
 
 
 def edit_dxf(raw, operation):
@@ -43,7 +49,13 @@ def edit_dxf(raw, operation):
         "add_circle":{"action","x1","y1","radius","layer"},
         "add_text":{"action","x1","y1","height","text","layer"},
         "rotate":{"action","handle","angle_deg","x1","y1"},
-        "scale":{"action","handle","factor","x1","y1"}
+        "scale":{"action","handle","factor","x1","y1"},
+        "add_arc":{"action","x1","y1","radius","start_angle_deg","end_angle_deg","layer"},
+        "add_rectangle":{"action","x1","y1","x2","y2","layer"},
+        "add_polyline":{"action","points","closed","layer"},
+        "set_line":{"action","handle","x1","y1","x2","y2"},
+        "offset_line":{"action","handle","offset"},
+        "replace_text":{"action","handle","text"}
     }[op.action]
     if set(data)!=expected:
         raise ValueError("Complete exactly the selected editing operation")
@@ -61,15 +73,31 @@ def edit_dxf(raw, operation):
             raise ValueError("Use a valid layer name")
         if not doc.layers.has_entry(op.layer):
             doc.layers.new(op.layer)
-    if op.action=="add_line":
+    if op.text is not None and (any(ord(c)<32 for c in op.text) or "\\" in op.text or "%%" in op.text):
+        raise ValueError("Use plain single-line annotation text")
+    if op.action=="add_arc":
+        if (op.end_angle_deg-op.start_angle_deg)%360==0:
+            raise ValueError("Arc sweep must be nonzero and less than a full circle")
+        m.add_arc((op.x1,op.y1),op.radius,op.start_angle_deg%360,op.end_angle_deg%360,dxfattribs={"layer":op.layer})
+    elif op.action=="add_rectangle":
+        if op.x1==op.x2 or op.y1==op.y2:
+            raise ValueError("Rectangle must have positive width and height")
+        m.add_lwpolyline([(op.x1,op.y1),(op.x2,op.y1),(op.x2,op.y2),(op.x1,op.y2)],close=True,dxfattribs={"layer":op.layer})
+    elif op.action=="add_polyline":
+        if any(len(p)!=2 or any(not isfinite(v) or abs(v)>1e8 for v in p) for p in op.points):
+            raise ValueError("Polyline requires bounded XY vertices")
+        if op.closed and len(op.points)<3:
+            raise ValueError("Closed polyline requires at least three vertices")
+        if any(a==b for a,b in zip(op.points,op.points[1:])) or (op.closed and op.points[0]==op.points[-1]):
+            raise ValueError("Polyline has duplicate consecutive vertices or an explicit duplicate closing vertex")
+        m.add_lwpolyline(op.points,format="xy",close=op.closed,dxfattribs={"layer":op.layer})
+    elif op.action=="add_line":
         if (op.x1,op.y1)==(op.x2,op.y2):
             raise ValueError("A line must have two distinct endpoints")
         m.add_line((op.x1,op.y1),(op.x2,op.y2),dxfattribs={"layer":op.layer})
     elif op.action=="add_circle":
         m.add_circle((op.x1,op.y1),op.radius,dxfattribs={"layer":op.layer})
     elif op.action=="add_text":
-        if any(ord(c)<32 for c in op.text) or "\\" in op.text or "%%" in op.text:
-            raise ValueError("Use plain single-line annotation text")
         m.add_text(op.text,dxfattribs={"layer":op.layer,"height":op.height,"insert":(op.x1,op.y1)})
     else:
         entity=next((e for e in m if str(e.dxf.handle).upper()==op.handle.upper()),None)
@@ -78,7 +106,32 @@ def edit_dxf(raw, operation):
         normal=entity.dxf.get("extrusion",(0,0,1)) if entity.dxf.is_supported("extrusion") else (0,0,1)
         if tuple(normal)!=(0,0,1):
             raise ValueError("Non-XY entity editing is unsupported")
-        if op.action=="delete":
+        if op.action in ("set_line","offset_line"):
+            if entity.dxftype()!="LINE":
+                raise ValueError("Select a LINE for endpoint or offset editing")
+            a,b=entity.dxf.start,entity.dxf.end
+            if abs(a.z-b.z)>1e-9:
+                raise ValueError("Line editing requires a planar XY segment")
+            if op.action=="set_line":
+                if (op.x1,op.y1)==(op.x2,op.y2):
+                    raise ValueError("A line must have two distinct endpoints")
+                entity.dxf.start=(op.x1,op.y1,a.z)
+                entity.dxf.end=(op.x2,op.y2,a.z)
+            else:
+                length=hypot(b.x-a.x,b.y-a.y)
+                if not length or not op.offset:
+                    raise ValueError("Offset requires a nonzero distance and segment length")
+                # Positive offset is left of the directed segment; preserve source.
+                dx=-(b.y-a.y)/length*op.offset
+                dy=(b.x-a.x)/length*op.offset
+                copied=entity.copy()
+                copied.translate(dx,dy,0)
+                m.add_entity(copied)
+        elif op.action=="replace_text":
+            if entity.dxftype()!="TEXT":
+                raise ValueError("Select a TEXT entity to replace its annotation")
+            entity.dxf.text=op.text
+        elif op.action=="delete":
             m.delete_entity(entity)
         elif op.action=="layer":
             entity.dxf.layer=op.layer
