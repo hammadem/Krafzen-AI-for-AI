@@ -37,7 +37,7 @@ import Link from 'next/link';
 import { formatDate } from '@/lib/utils';
 import { Button } from "@/components/ui/button";
 import { downloadComplianceReportTxt } from "@/lib/complianceReport";
-import { type CompliancePayload, downloadDesignFile, downloadDxf } from "@/lib/api/chat";
+import { type CompliancePayload, type ChatDrawingEvidence, fetchChatDrawingEvidence, downloadDesignFile, downloadDxf } from "@/lib/api/chat";
 import { createClient } from "@/lib/supabase/supabaseClient";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Dialog, DialogContent, DialogTrigger, DialogTitle } from "@/components/ui/dialog";
@@ -292,6 +292,23 @@ export default function WorkspaceLayout() {
     : null;
   const lastImage = selectedMsg?.imageUrl || (assistantImageMessages.length > 0 ? assistantImageMessages[assistantImageMessages.length - 1].imageUrl : undefined);
   const activeMessage = selectedMsg || (assistantImageMessages.length > 0 ? assistantImageMessages[assistantImageMessages.length - 1] : null);
+  const [drawingEvidence,setDrawingEvidence]=useState<ChatDrawingEvidence|null>(null);
+  const [evidenceError,setEvidenceError]=useState("");
+  const [evidenceLoading,setEvidenceLoading]=useState(false);
+  useEffect(()=>{
+    setDrawingEvidence(null);setEvidenceError("");setEvidenceLoading(false);
+    if(activeTab!=="layers"||!activeMessage?.id||!activeMessage.imageUrl||!session?.access_token)return;
+    const controller=new AbortController();
+    setEvidenceLoading(true);
+    void fetchChatDrawingEvidence(activeMessage.id,session.access_token,controller.signal).then(data=>{
+      if(!controller.signal.aborted)setDrawingEvidence(data);
+    }).catch(error=>{
+      if(!controller.signal.aborted)setEvidenceError(error instanceof Error?error.message:"Drawing evidence unavailable.");
+    }).finally(()=>{if(!controller.signal.aborted)setEvidenceLoading(false);});
+    return()=>controller.abort();
+  },[activeTab,activeMessage?.id,activeMessage?.imageUrl,session?.access_token,user?.userId]);
+  const currentEvidence=drawingEvidence?.message_id===activeMessage?.id?drawingEvidence:null;
+
 
   const handleRasterExport = async (format:'DXF'|'DWG') => {
     if(!lastImage||exportBusy||!session?.access_token)return;
@@ -1109,14 +1126,14 @@ export default function WorkspaceLayout() {
 
         <div className="workspace-canvas-footer">
           <div className="stats">
-            <span>Area: <strong>{lastImage ? '120 sqft' : '--'}</strong></span>
-            <span>Perimeter: <strong>{lastImage ? '44 ft' : '--'}</strong></span>
-            <span>Walls: <strong>{lastImage ? '4 · 6" stud' : '--'}</strong></span>
-            <span>Openings: <strong>{lastImage ? '1 door · 1 window' : '--'}</strong></span>
+            <span>Area: <strong>{lastImage ? 'Not measured' : '--'}</strong></span>
+            <span>Perimeter: <strong>{lastImage ? 'Not measured' : '--'}</strong></span>
+            <span>Walls: <strong>{lastImage ? 'Not verified' : '--'}</strong></span>
+            <span>Openings: <strong>{lastImage ? 'Not verified' : '--'}</strong></span>
           </div>
           <div className="compliance">
             <span className="dot"></span>
-            {chatJurisdiction === 'US_IRC_BASELINE' ? 'IRC 2024' : 'Standard'} · 0 conflicts · 0 warnings
+            {activeMessage?.compliance ? 'Screening only · '+activeMessage.compliance.status_label : 'Compliance not established'}
           </div>
         </div>
 
@@ -1165,7 +1182,12 @@ export default function WorkspaceLayout() {
           {activeTab === 'layers' && (
             <div className="workspace-param-group space-y-3 text-sm">
               <h2 className="font-semibold">Drawing layers</h2>
-              <p>Generated images contain pixels, not an independently verified CAD layer inventory. Inspect actual imported or measured CAD geometry.</p>
+              {evidenceLoading&&<p role="status">Reading saved drawing evidence…</p>}
+              {evidenceError&&<p role="alert" className="text-red-300">{evidenceError}</p>}
+              {currentEvidence?.layers.length ? <>
+                <p className="text-xs text-amber-300">{currentEvidence.limitations}</p>
+                <div className="space-y-1" aria-label="Actual export layer inventory">{currentEvidence.layers.map(layer=><div key={layer.name} className="flex justify-between gap-2 text-xs"><span>{layer.name}</span><span>{layer.entity_count} entities</span></div>)}</div>
+              </>:<p>{currentEvidence?.limitations||"Generated images contain pixels, not an independently verified CAD layer inventory. Inspect actual imported or measured CAD geometry."}</p>}
               <Link href="/workspace/reviews" className="underline">Review source drawings</Link>
               <Link href="/workspace/models" className="underline block">Inspect IFC geometry</Link>
             </div>
