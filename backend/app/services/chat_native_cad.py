@@ -49,6 +49,9 @@ def command_kind(command):
         return "edit",text[6:].strip()
     if lower.startswith("room ") and " width " in lower and " length " in lower:
         return "create",text
+    import re
+    if re.match(r"(?:create|design|make) (?:a )?room (?:called|named) ",lower) or re.match(r"(?:create|design|make) (?:a )?\d+(?:\.\d+)? (?:by|x) \d",lower):
+        return "create",text
     return None,None
 
 
