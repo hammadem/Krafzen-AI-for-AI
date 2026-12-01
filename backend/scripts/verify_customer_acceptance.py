@@ -197,6 +197,17 @@ def main():
             check(client.get(measured_path,headers=other),404)
             assert check(client.post(base+"/chat/design-file",headers=headers,json=export_payload)).content==actual
             note("Original CAD chat","Real measured prompt creates native CAD, same canvas source inventory and exact download, source-linked edit, no invented dimensions and original bytes retained")
+
+            calc_request={"session_id":sid,"question":"/calc beam span 6 m udl 10 kN/m E 200 GPa I 0.0003 m4"}
+            calculated=check(client.post(base+"/chat/project-file-query",headers=headers,json=calc_request)).json()
+            assert calculated["mode"]=="local_engineering_calculation" and "file_id" not in calculated
+            assert calculated["calculation"]["results"]["max_sagging_moment_Nm"]==45000
+            assert calculated["calculation"]["requires_professional_review"] is True
+            assert calculated["calculation_sha256"] in calculated["validated_response"]
+            assert any(m["id"]==calculated["message_id"] and calculated["calculation_sha256"] in m["content"] for m in check(client.get(base+"/chat/history/"+sid,headers=headers)).json()["messages"])
+            check(client.post(base+"/chat/project-file-query",headers=other,json=calc_request),404)
+            check(client.post(base+"/chat/project-file-query",headers=headers,json={**calc_request,"question":"/calc beam span 6 m"}),422)
+            note("Engineering calculation","Explicit beam statics computed and retained in owned project chat, incomplete inputs and cross-account access denied")
             layout_prompt="layout Chat Office; room A at x 0 m y 0 m width 5 m length 4 m wall 200 mm; room B at x 5 m y 0 m width 4 m length 4 m wall 200 mm"
             layout_chat=check(client.post(base+"/chat/generate",headers=headers,json={"session_id":sid,"message":layout_prompt})).json()
             assert layout_chat["generation_mode"]=="native_measured"
