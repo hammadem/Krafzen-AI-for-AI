@@ -16,7 +16,7 @@ permissions:
 jobs:
   train:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 240
     env:
       HF_HUB_DISABLE_TELEMETRY: '1'
       OMP_NUM_THREADS: '2'
@@ -37,7 +37,7 @@ jobs:
           run-id: ${{ inputs.resume_run_id }}
           github-token: ${{ github.token }}
       - name: Bounded resumable CPU training
-        timeout-minutes: 51
+        timeout-minutes: 225
         env:
           RESUME_RUN: ${{ inputs.resume_run_id }}
         run: |
@@ -45,7 +45,7 @@ jobs:
           if [[ -n "$RESUME_RUN" ]]; then
             args+=(--resume-dir /tmp/aec-vlm-resume)
           fi
-          python -u backend/scripts/train_aec_vlm500.py --output-dir /tmp/aec-vlm500 --budget-minutes 43 "${args[@]}"
+          python -u backend/scripts/train_aec_vlm500.py --output-dir /tmp/aec-vlm500 --budget-minutes 215 "${args[@]}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

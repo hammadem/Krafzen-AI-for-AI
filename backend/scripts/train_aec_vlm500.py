@@ -20,9 +20,9 @@ MODEL_REV="753c1752602b5e739af7a7fa6947a635051897a3"
 CAPS={"train":96,"validation":24,"test":48}
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument("--output-dir",type=Path,required=True);p.add_argument("--budget-minutes",type=float,default=43);p.add_argument("--resume-dir",type=Path);a=p.parse_args();a.output_dir.mkdir(parents=True,exist_ok=True)
+    p=argparse.ArgumentParser();p.add_argument("--output-dir",type=Path,required=True);p.add_argument("--budget-minutes",type=float,default=215);p.add_argument("--resume-dir",type=Path);a=p.parse_args();a.output_dir.mkdir(parents=True,exist_ok=True)
     started=time.monotonic();deadline=started+a.budget_minutes*60
-    if not 1<=a.budget_minutes<=45:raise ValueError("Invalid CPU budget")
+    if not 1<=a.budget_minutes<=220:raise ValueError("Invalid CPU budget")
     torch.set_num_threads(2);torch.manual_seed(2026);random.seed(2026)
     api=HfApi();di=api.dataset_info(DATA,revision=DATA_REV);mi=api.model_info(MODEL,revision=MODEL_REV)
     d_rev=di.sha;m_rev=mi.sha
@@ -83,10 +83,8 @@ def main():
     manifest_hash=hashlib.sha256((a.output_dir/"annotated_qa_manifest.jsonl").read_bytes()).hexdigest()
     if len(seen)!=2*sum(CAPS.values()):raise ValueError("Dataset deduplication invariant")
     processor=AutoProcessor.from_pretrained(MODEL,revision=m_rev)
-    # A single global image view instead of multiple crop tokens. Explicit
-    # CPU profile: smaller visible detail is a limitation of this experiment.
-    processor.do_image_splitting=False
-    processor.image_processor.do_image_splitting=False
+    # Use the published processor configuration and native multimodal forward.
+    # Do not override image splitting or manually inject visual embeddings.
     model=AutoModelForImageTextToText.from_pretrained(MODEL,revision=m_rev,torch_dtype=torch.float32,attn_implementation="sdpa")
     model.config.use_cache=False
     model=get_peft_model(model,LoraConfig(r=8,lora_alpha=16,lora_dropout=.0,target_modules=r".*text_model.*\.(q_proj|v_proj)$",bias="none"))
@@ -94,32 +92,23 @@ def main():
     base=model.get_base_model()
     vision=base.model.vision_model
     connector=base.model.connector
-    if any(p.requires_grad for p in list(vision.parameters())+list(connector.parameters())):raise ValueError("Frozen visual cache requires frozen vision/connector")
+    if any(p.requires_grad for p in list(vision.parameters())+list(connector.parameters())):raise ValueError("Expected frozen vision/connector")
     ids=[processor.tokenizer.encode(l,add_special_tokens=False) for l in LETTERS]
     if not all(len(v)==1 for v in ids):raise ValueError("Choice letters not single tokens")
     ids=torch.tensor([v[0] for v in ids])
-    cache={}
     def inputs(row,blank=False):
-        key=(row["sha"],blank)
-        if key in cache:return cache[key]
         prompt=processor.apply_chat_template([{"role":"user","content":[{"type":"image"},{"type":"text","text":row["q"]}]}],add_generation_prompt=True,tokenize=False)
         image=Image.new("RGB",(512,512),"white") if blank else row["im"]
         inp=dict(processor(text=prompt,images=[image],return_tensors="pt"))
-        pv=inp.pop("pixel_values");pm=inp.pop("pixel_attention_mask",None)
-        if pv.shape[1]!=1:raise ValueError("Single-view processor invariant")
-        vision.eval();connector.eval()
-        # no_grad rather than inference_mode: later LoRA backward may need
-        # to save the frozen image tensor for gradient computation.
-        with torch.no_grad():
-            inp["image_hidden_states"]=base.model.get_image_features(pv,pm).detach().contiguous()
-        num=int((inp["input_ids"]==base.config.image_token_id).sum())
-        if num!=inp["image_hidden_states"].shape[0]*inp["image_hidden_states"].shape[1]:raise ValueError("Image token/embedding mismatch")
-        cache[key]=inp
+        if not (inp["input_ids"]==base.config.image_token_id).any():raise ValueError("Missing image tokens")
         return inp
     def logits(row,blank=False):
-        result=model(**inputs(row,blank),use_cache=False,logits_to_keep=1)
-        if result.logits.shape[1]!=1:raise ValueError("Expected last-token logits only")
-        return result.logits[0,-1].index_select(0,ids)
+        # Match the model's supported processor/forward contract. Full logits
+        # are intentional: logits_to_keep support varies by Transformers release.
+        result=model(**inputs(row,blank),use_cache=False)
+        selected=result.logits[0,-1].index_select(0,ids)
+        if not torch.isfinite(selected).all():raise ValueError("Nonfinite choice logits")
+        return selected
     class BudgetExpired(Exception):pass
     def check_budget():
         if time.monotonic()>=deadline:raise BudgetExpired("CPU budget reached")
@@ -140,7 +129,7 @@ def main():
             for k,p in params.items():p.copy_(state[k])
     # This profile is intentionally incompatible with the timed-out original
     # run: different image preprocessing and no recoverable old adapter.
-    identity={"data_revision":d_rev,"model_revision":m_rev,"manifest_sha256":manifest_hash,"profile":"single-view-cached-frozen-vision-last-logit-sdpa-v1","target_steps":192}
+    identity={"data_revision":d_rev,"model_revision":m_rev,"manifest_sha256":manifest_hash,"profile":"native-processor-multiview-full-logits-sdpa-v2","target_steps":192}
     hist=[];best=None;best_score=-1;steps=0;initial=None;finished_eval={}
     def save_checkpoint():
         state={"identity":identity,"steps":steps,"adapter":snapshot(),"optimizer":opt.state_dict(),"history":hist,"best":best,"best_score":best_score,"initial":initial,"evaluation_progress":finished_eval}
@@ -163,6 +152,7 @@ def main():
     # restartable. No held-out metrics are used for checkpoint selection.
     try:
         if initial is None:
+            save_checkpoint()
             initial=evaluate(rows["validation"]);print("VLM BASE DEV "+json.dumps(initial),flush=True)
             save_checkpoint()
         for epoch in range(2):
@@ -201,7 +191,7 @@ def main():
         report={"dataset":DATA,"data_revision":d_rev,"data_license":"CC BY 4.0","model":MODEL,"model_revision":m_rev,"model_license":"Apache 2.0",
                 "train":len(rows["train"]),"dev":len(rows["validation"]),"test":len(rows["test"]),"optimizer_steps":steps,"manifest_sha256":manifest_hash,
                 "profile":identity["profile"],"baseline_dev":initial,"development":hist,**finished_eval,
-                "training_complete":True,"scope":"Publisher synthetic 512px drawings resized to a single model-native global view; exact graph-derived labels. Frozen visual embeddings cached, language attention LoRA trained. Choice ranking, not free-form or independent real construction sheet interpretation. No professional verification.","production_approved":False}
+                "training_complete":True,"scope":"Publisher synthetic 512px drawings with model-native image preprocessing and full forward; exact graph-derived labels. Frozen vision and connector, language attention LoRA trained. Choice ranking, not free-form or independent real construction sheet interpretation. No professional verification.","production_approved":False}
         (a.output_dir/"evaluation.json").write_text(json.dumps(report,indent=2)+"\n")
         (a.output_dir/"progress.json").write_text(json.dumps({"identity":identity,"optimizer_steps_completed":steps,"target_steps":192,"training_complete":True,"production_approved":False},indent=2)+"\n")
         print("VLM EVALUATION "+json.dumps(report),flush=True)
