@@ -11,7 +11,7 @@ vi.mock("@/context/AuthContext", () => ({
 vi.mock("@/lib/api/api", () => ({
     getAllProjects: projects,
     getAllJobs: jobs,
-    getProjectFiles: files,
+    getAllFiles: files,
     getProjectAdaAssessments: saved,
     createAdaAssessment: create,
     getMultidisciplineCatalog: vi.fn().mockResolvedValue({ok:true,data:{rules:[]}}),
@@ -50,7 +50,7 @@ describe("Evidence-backed ADA 2010 compliance screening UI", () => {
 
     it("requires jurisdiction context instead of assuming standards apply", async () => {
         render(<CompliancePage />);
-        await waitFor(() => expect(files).toHaveBeenCalled());
+        await waitFor(() => expect(jobs).toHaveBeenCalled());
         fireEvent.click(screen.getByRole("button", { name: /Run checks and save evidence/i }));
         expect(screen.getByRole("alert")).toHaveTextContent(/Jurisdiction, address, occupancy/);
         expect(create).not.toHaveBeenCalled();
@@ -60,7 +60,7 @@ describe("Evidence-backed ADA 2010 compliance screening UI", () => {
     it("submits source file and explicit edition, preserves missing measurement as unknown", async () => {
         render(<CompliancePage />);
         await waitFor(() => expect(files).toHaveBeenCalledWith(
-            { userId: "user-1", access_token: "jwt" }, "project-1"
+            { userId: "user-1", access_token: "jwt" }, "job-1"
         ));
         fireEvent.change(screen.getByLabelText("State"), { target: { value: "California" } });
         fireEvent.change(screen.getByLabelText("Municipality"), { target: { value: "Sacramento" } });
@@ -118,7 +118,7 @@ describe("Evidence-backed ADA 2010 compliance screening UI", () => {
             ok: false, error: { message: "Compliance assessment could not be persisted" }
         });
         render(<CompliancePage />);
-        await waitFor(() => expect(files).toHaveBeenCalled());
+        await waitFor(() => expect(jobs).toHaveBeenCalled());
         for (const [label, value] of [
             ["State", "California"], ["Municipality", "Sacramento"],
             ["Project address", "123 Example Lane"], ["Occupancy", "Business"],
