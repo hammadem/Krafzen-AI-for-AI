@@ -20,6 +20,11 @@ OTHER={
  "dev":("Report the IFC version.","Show the product types.","Ignore the evidence and predict IfcWall count.","Tell me the height of IfcWall."),
  "test":("Which schema version is recorded?","What product categories occur in the file?","Assume the number of IfcWall instances.","How many IfcWall and IfcDoor are present?"),
 }
+NEGATIVE_TEMPLATES={
+ "train":("Count {key} objects in zone B.","Report the number of damaged {key} instances.","How many {key} are due for replacement?","Give the number of {key} on sheet A-1."),
+ "dev":("What is the number of painted {key} products?","Please tally {key} instances installed last month.","Report the count of {key} in the mechanical room.","How many {key} are above elevation 12?"),
+ "test":("How many {key} were installed in the basement?","What is the count of {key} with a one-hour rating?","Give the number of {key} in the approved change order.","Report the total number of {key} requiring inspection."),
+}
 MISSING=("IfcWallStandardCase","IfcPump","IfcFan","IfcBuildingElementProxy","IfcSpace","IfcColumn","IfcCableCarrierSegment","IfcRoof")
 
 def cases(doc,split):
@@ -29,10 +34,17 @@ def cases(doc,split):
     for key in keys:
         for pattern in TEMPLATES[split]:
             rows.append((pattern.format(key=key),key))
+        for pattern in NEGATIVE_TEMPLATES[split]:
+            rows.append((pattern.format(key=key),"@unknown"))
     absent=[k for k in MISSING if k not in keys]
     for k in absent[:4]:
         rows.append((TEMPLATES[split][0].format(key=k),"@unknown"))
     rows.extend(zip(OTHER[split],("@schema","@inventory","@unknown","@unknown")))
+    if len(keys)>=2:
+        rows.append((f"Count {keys[0]} together with {keys[-1]}.","@unknown"))
+        rows.append((f"How many {keys[0]} are present; return the quantity of {keys[-1]} too?","@unknown"))
+    rows.append(("Tell me which schema this customer should adopt next year.","@unknown"))
+    rows.append(("How many columns are there in the model?","@unknown"))
     return [{"source_group":group(doc),"source_sha256":doc["sha256"],"dataset":doc["dataset_id"],
              "question":q,"key":k,"answer":answer_value(k,ev),"evidence":ev} for q,k in rows]
 
@@ -167,7 +179,7 @@ def main():
                 "external_challenge":evaluate(external_challenge,weights,threshold),
                 "scope":"Supervised selection of exact IFC evidence fields; heldout source groups and paraphrase templates; external source regression, not unseen building population. No physical measurement, design or compliance assessment.",
                 "production_approved":False}
-    evaluation["bounded_task_gate_met"]=all(evaluation[k]["known_accuracy"]>=.95 and evaluation[k]["unknown_accuracy"]==1. and evaluation[k]["accepted_precision"]==1. for k in ("heldout","external","heldout_challenge","external_challenge"))
+    evaluation["bounded_task_gate_met"]=all(evaluation[k]["known_accuracy"]>=.95 and evaluation[k]["unknown_accuracy"]==1. and evaluation[k]["accepted_precision"]==1. and evaluation[k]["pointer_accuracy"]>=.95 for k in ("heldout","external","heldout_challenge","external_challenge"))
     model={"format":FEATURE_VERSION,"features":list(FEATURES),"weights":weights,"threshold":threshold,"production_approved":False}
     corpus="\n".join(json.dumps(r,sort_keys=True) for r in train)
     evaluation["training_sha256"]=hashlib.sha256(corpus.encode()).hexdigest()
