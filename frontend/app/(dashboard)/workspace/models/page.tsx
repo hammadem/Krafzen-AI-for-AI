@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Box, Download, Info, RefreshCw, GitCompareArrows } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
-import { getAllProjects, getAllJobs, getAllFiles, getFileSignedUrl, getIfcModelSummary, createIfcSpatialScreen, createIfcNativeCoordination, createIfcRevisionComparison, getIfcSpatialScreens } from "@/lib/api/api";
+import { getAllProjects, getAllJobs, getAllFiles, getFileSignedUrl, getIfcModelSummary, createIfcSpatialScreen, createIfcNativeCoordination, createIfcRevisionComparison, getIfcSpatialScreens, getSavedBimPdf } from "@/lib/api/api";
 import IfcGeometryViewer from "@/components/bim/IfcGeometryViewer";
 
 type Project = { id: string; input_text?: string | null };
@@ -69,6 +69,7 @@ export default function ModelsPage() {
     const [secondaryFileId, setSecondaryFileId] = useState("");
     const [coordinatesConfirmed, setCoordinatesConfirmed] = useState(false);
     const [screening, setScreening] = useState(false);
+    const [reportDownloading,setReportDownloading]=useState(false);
     const [clearanceMm, setClearanceMm] = useState("50");
     const [screenHistory, setScreenHistory] = useState<SpatialScreen[]>([]);
     const [selectedScreen, setSelectedScreen] = useState<SpatialScreen | null>(null);
@@ -201,6 +202,22 @@ export default function ModelsPage() {
         return () => { active = false; };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [user?.access_token, projectId, screenRefresh]);
+
+    async function downloadCoordinationPdf() {
+        if (!selectedScreen || !user || reportDownloading || !projectId) return;
+        const id=selectedScreen.id;
+        const scope=projectId;
+        setReportDownloading(true);setHistoryError(null);
+        try {
+            const blob=await getSavedBimPdf(user,"coordination",scope,id);
+            const url=URL.createObjectURL(blob);
+            const link=document.createElement("a");
+            link.href=url;link.download="ifc-coordination-"+id+".pdf";link.click();
+            setTimeout(()=>URL.revokeObjectURL(url),1000);
+        } catch(reason) {
+            setHistoryError(reason instanceof Error?reason.message:"Saved BIM PDF unavailable");
+        } finally {setReportDownloading(false);}
+    }
 
     async function runSpatialScreen(native = false, revision = false) {
         if (!user || !projectId || !fileId || !secondaryFileId ||
@@ -375,6 +392,9 @@ export default function ModelsPage() {
                                         link.click(); window.setTimeout(() => URL.revokeObjectURL(url), 1000);
                                     }} className="rounded border border-white/20 px-3 py-2 text-xs">
                                         Download saved coordination report (JSON)
+                                    </button>
+                                    <button type="button" disabled={reportDownloading} onClick={()=>void downloadCoordinationPdf()} className="block text-sm underline disabled:opacity-40">
+                                        Download saved coordination or revision report (PDF)
                                     </button>
                                     <p className="text-sm text-amber-200">
                                         {selectedScreen.result.analysis_partial
