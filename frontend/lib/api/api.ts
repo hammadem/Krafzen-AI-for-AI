@@ -937,3 +937,28 @@ export async function previewAecIntent(user: User | null, text: string) {
 export async function getAecModelRegistry(user: User | null) {
     return apiClient("GET", "/api/v1/chat/model-registry", user);
 }
+
+
+/** Authenticated PDF of persisted IFC evidence; JSON remains available for complete details. */
+export async function getSavedBimPdf(user: User | null, kind: "validation" | "coordination", scopeId: string, recordId: string): Promise<Blob> {
+    if (!user?.access_token) throw new Error("Authentication required");
+    const scope = encodeURIComponent(scopeId);
+    const record = encodeURIComponent(recordId);
+    const path = kind === "validation"
+        ? "/files/" + scope + "/validations/" + record + "/report.pdf"
+        : "/projects/" + scope + "/spatial-screens/" + record + "/report.pdf";
+    const response = await fetch(getApiBaseUrl().replace(/\/$/, "") + "/api/v1/bim" + path, {
+        headers: {
+            Authorization: "Bearer " + user.access_token,
+            apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "",
+            Accept: "application/pdf",
+        },
+        cache: "no-store",
+    });
+    if (!response.ok || !response.headers.get("content-type")?.includes("application/pdf"))
+        throw new Error("Saved IFC PDF is unavailable or access was denied");
+    const blob = await response.blob();
+    if (!blob.size || blob.size > 5 * 1024 * 1024) throw new Error("Invalid IFC PDF size");
+    if (await blob.slice(0, 5).text() !== "%PDF-") throw new Error("Invalid IFC PDF signature");
+    return blob;
+}
