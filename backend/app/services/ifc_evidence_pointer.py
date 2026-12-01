@@ -9,12 +9,13 @@ import math
 import re
 from difflib import SequenceMatcher
 
-FEATURE_VERSION="ifc_evidence_pointer_v1"
+FEATURE_VERSION="ifc_evidence_pointer_v2"
 SPECIAL=("@schema","@inventory","@unknown")
 FEATURES=("bias","exact_class","class_phrase","word_overlap","word_coverage","char_match",
           "count_intent","schema_intent","inventory_intent","unknown_intent","missing_explicit",
           "multiple_explicit","no_matching_class","unknown_candidate","count_without_match",
-          "schema_candidate","inventory_candidate","class_candidate","negation")
+          "schema_candidate","inventory_candidate","class_candidate","negation",
+          "unknown_scope_extras","other_scope_extras","unknown_no_exact_count","unknown_multi_intent","unknown_unscoped_punctuation")
 CLASSES=re.compile(r"\bIfc[A-Za-z][A-Za-z0-9]*\b",re.I)
 COUNT=re.compile(r"\b(how many|number of|count|total (?:number|count)|quantity of|tally)\b",re.I)
 SCHEMA=re.compile(r"\b(schema|schema version|ifc version|ifc release|file standard)\b",re.I)
@@ -49,9 +50,15 @@ def context(question,keys):
     if phrases:
         longest=max(len(class_phrase(k)) for k in phrases)
         phrases={k for k in phrases if len(class_phrase(k))==longest}
+    count_intent=bool(COUNT.search(question));schema_intent=bool(SCHEMA.search(question));inventory_intent=bool(INVENTORY.search(question))
+    terms=scoped_words(question,strip_class=count_intent)
+    allowed=COUNT_SCOPE if count_intent else SCHEMA_SCOPE if schema_intent else INVENTORY_SCOPE if inventory_intent else set()
+    extra_scope=1.0 if terms is None else min(1.,len(terms-allowed)/3.)
     return {"question":question,"explicit":explicit,"matched":matched,"phrases":phrases,
-            "count":bool(COUNT.search(question)),"schema":bool(SCHEMA.search(question)),
-            "inventory":bool(INVENTORY.search(question)),"unsupported":bool(UNSUPPORTED.search(question)),
+            "count":count_intent,"schema":schema_intent,
+            "inventory":inventory_intent,"unsupported":bool(UNSUPPORTED.search(question)),
+            "extra_scope":extra_scope,"multi_intent":sum((count_intent,schema_intent,inventory_intent))>1,
+            "unscoped_punctuation":terms is None,
             "missing":bool(explicit-matched_names(matched)),"multiple":len(explicit)>1,
             "tokens":set(words(question))-STOP}
 
@@ -72,7 +79,10 @@ def vector(key,ctx):
             float(unknown and ctx["unsupported"]),float(unknown and ctx["missing"]),
             float(unknown and ctx["multiple"]),float(unknown and not has_match),
             float(unknown),float(unknown and ctx["count"] and not has_match),
-            float(schema),float(inventory),float(entity),float(entity and ctx["unsupported"])]
+            float(schema),float(inventory),float(entity),float(entity and ctx["unsupported"]),
+            float(unknown)*ctx["extra_scope"],float(not unknown)*ctx["extra_scope"],
+            float(unknown and ctx["count"] and not ctx["explicit"]),
+            float(unknown and ctx["multi_intent"]),float(unknown and ctx["unscoped_punctuation"])]
 
 # Scope vocabulary is deliberately narrow. A class name plus a count keyword
 # is not enough to answer e.g. a floor-, material-, time- or fire-rated subset.
