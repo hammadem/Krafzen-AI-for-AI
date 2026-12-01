@@ -1141,9 +1141,9 @@ export default function WorkspaceLayout() {
         <div className="workspace-canvas-footer">
           <div className="stats">
             <span>Area: <strong>{measured?measured.interior_clear_area_m2.toFixed(2)+' m² clear':lastImage?'Not measured':'--'}</strong></span>
-            <span>Perimeter: <strong>{measured?(2*(measured.exterior_width_m+measured.exterior_length_m)).toFixed(2)+' m exterior':lastImage?'Not measured':'--'}</strong></span>
-            <span>Walls: <strong>{measured?measured.wall_thickness_m.toFixed(3)+' m thick':lastImage?'Not verified':'--'}</strong></span>
-            <span>Openings: <strong>{measured?measured.openings.length+' specified':lastImage?'Not verified':'--'}</strong></span>
+            <span>Perimeter: <strong>{measured?.exterior_width_m!==undefined&&measured.exterior_length_m!==undefined?(2*(measured.exterior_width_m+measured.exterior_length_m)).toFixed(2)+' m exterior':lastImage?'Not measured':'--'}</strong></span>
+            <span>Walls: <strong>{measured?.wall_thickness_m!==undefined?measured.wall_thickness_m.toFixed(3)+' m thick':lastImage?'Not verified':'--'}</strong></span>
+            <span>Openings: <strong>{measured?.openings?measured.openings.length+' specified':lastImage?'Not verified':'--'}</strong></span>
           </div>
           <div className="compliance">
             <span className="dot"></span>
