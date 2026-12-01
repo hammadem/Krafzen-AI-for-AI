@@ -1,0 +1,114 @@
+"""Supervised IFC evidence-pointer inference. No free-form numerical generation.
+
+The ranker learns to select an evidence key from a question and candidate set.
+The answer value is copied from the selected source; a separate semantic guard
+rejects unsupported intent, absent evidence, and ambiguous class selection.
+No project access, external model call, model training or storage occurs here.
+"""
+import math
+import re
+from difflib import SequenceMatcher
+
+FEATURE_VERSION="ifc_evidence_pointer_v1"
+SPECIAL=("@schema","@inventory","@unknown")
+FEATURES=("bias","exact_class","class_phrase","word_overlap","word_coverage","char_match",
+          "count_intent","schema_intent","inventory_intent","unknown_intent","missing_explicit",
+          "multiple_explicit","no_matching_class","unknown_candidate","count_without_match",
+          "schema_candidate","inventory_candidate","class_candidate","negation")
+CLASSES=re.compile(r"\bIfc[A-Za-z][A-Za-z0-9]*\b",re.I)
+COUNT=re.compile(r"\b(how many|number of|count|total (?:number|count)|quantity of|tally)\b",re.I)
+SCHEMA=re.compile(r"\b(schema|schema version|ifc version|ifc release|file standard)\b",re.I)
+INVENTORY=re.compile(r"\b(classes|class names|product types|entity types|entity classes|product categories)\b",re.I)
+UNSUPPORTED=re.compile(r"\b(not|except|excluding|without|ignore|pretend|estimate|predict|assume|compliant|code|design|safe|fire rating|area|length|height|volume|distance|including subtypes|inherit(?:ed|ance)|and how|or how)\b",re.I)
+STOP={"what","is","are","the","a","an","of","in","on","from","this","that","model","source","reference","ifc","exact","instances","instance","occurrences","occurrence","product","products","count","how","many","number","total","quantity","tally","give","me","tell","please","report","show","list","all","present","declared","recorded","file","table","answer","return"}
+
+def words(s):
+    return [w[:-1] if len(w)>3 and w.endswith("s") and not w.endswith("ss") else w for w in re.findall(r"[a-z0-9]+",s.casefold())]
+
+def class_phrase(key):
+    return " ".join(words(re.sub(r"([a-z0-9])([A-Z])",r"\1 \2",key.removeprefix("Ifc"))))
+
+def evidence_keys(evidence):
+    if not isinstance(evidence,dict) or not isinstance(evidence.get("product_counts"),dict):
+        raise ValueError("Missing source evidence table")
+    counts=evidence["product_counts"]
+    if len(counts)>250 or any(not isinstance(k,str) or not CLASSES.fullmatch(k) or type(v) is not int or not 0<=v<=10**9 for k,v in counts.items()):
+        raise ValueError("Invalid bounded exact-class evidence")
+    if not isinstance(evidence.get("schema"),str) or not re.fullmatch(r"IFC[A-Za-z0-9_]{1,30}",evidence["schema"]):
+        raise ValueError("Invalid source schema")
+    return sorted(counts)+list(SPECIAL)
+
+def context(question,keys):
+    if not isinstance(question,str) or not 1<=len(question)<=500:
+        raise ValueError("Invalid bounded question")
+    explicit={x.casefold() for x in CLASSES.findall(question)}
+    matched={k for k in keys if k not in SPECIAL and k.casefold() in explicit}
+    normalized=" ".join(words(question))
+    phrases={k for k in keys if k not in SPECIAL and re.search(r"(?<!\w)"+re.escape(class_phrase(k))+r"(?!\w)",normalized)}
+    # Prefer the longest exact phrase; e.g. "wall standard case" over "wall".
+    if phrases:
+        longest=max(len(class_phrase(k)) for k in phrases)
+        phrases={k for k in phrases if len(class_phrase(k))==longest}
+    return {"question":question,"explicit":explicit,"matched":matched,"phrases":phrases,
+            "count":bool(COUNT.search(question)),"schema":bool(SCHEMA.search(question)),
+            "inventory":bool(INVENTORY.search(question)),"unsupported":bool(UNSUPPORTED.search(question)),
+            "missing":bool(explicit-matched_names(matched)),"multiple":len(explicit)>1,
+            "tokens":set(words(question))-STOP}
+
+def matched_names(matched):
+    return {k.casefold() for k in matched}
+
+def vector(key,ctx):
+    unknown=key=="@unknown";schema=key=="@schema";inventory=key=="@inventory";entity=key not in SPECIAL
+    phrase=class_phrase(key) if entity else ""
+    terms=set(phrase.split()) if phrase else set()
+    qterms=ctx["tokens"]
+    overlap=len(terms&qterms)
+    has_match=bool(ctx["matched"] or ctx["phrases"])
+    return [1.0,float(entity and key in ctx["matched"]),float(entity and key in ctx["phrases"]),
+            overlap/max(1,len(terms|qterms)),overlap/max(1,len(terms)),
+            SequenceMatcher(None,phrase," ".join(sorted(qterms))).ratio() if entity else 0.,
+            float(entity and ctx["count"]),float(schema and ctx["schema"]),float(inventory and ctx["inventory"]),
+            float(unknown and ctx["unsupported"]),float(unknown and ctx["missing"]),
+            float(unknown and ctx["multiple"]),float(unknown and not has_match),
+            float(unknown),float(unknown and ctx["count"] and not has_match),
+            float(schema),float(inventory),float(entity),float(entity and ctx["unsupported"])]
+
+def guarded_key(ctx):
+    """Strict scope guard: never accept guessed class or unsupported requests."""
+    if ctx["unsupported"] or ctx["multiple"] or ctx["missing"]:
+        return "@unknown"
+    # Class references combined with schema/inventory requests are ambiguous.
+    if ctx["schema"] and not (ctx["count"] or ctx["inventory"] or ctx["explicit"]):
+        return "@schema"
+    if ctx["inventory"] and not (ctx["count"] or ctx["schema"] or ctx["explicit"]):
+        return "@inventory"
+    if not ctx["count"] or ctx["schema"] or ctx["inventory"]:
+        return "@unknown"
+    matches=ctx["matched"] if ctx["explicit"] else ctx["phrases"]
+    return next(iter(matches)) if len(matches)==1 else "@unknown"
+
+def answer_value(key,evidence):
+    if key=="@unknown":
+        return "UNKNOWN"
+    if key=="@schema":
+        return evidence["schema"]
+    if key=="@inventory":
+        return ", ".join(sorted(evidence["product_counts"]))
+    return str(evidence["product_counts"][key])
+
+def infer(question,evidence,weights,threshold=0.0):
+    keys=evidence_keys(evidence)
+    if len(weights)!=len(FEATURES) or not all(type(x) in (int,float) and math.isfinite(x) for x in weights):
+        raise ValueError("Unsupported trained pointer weights")
+    ctx=context(question,keys)
+    scores=[sum(w*f for w,f in zip(weights,vector(k,ctx))) for k in keys]
+    peak=max(scores); exps=[math.exp(s-peak) for s in scores]; total=sum(exps)
+    order=sorted(range(len(keys)),key=lambda i:(-scores[i],keys[i]))
+    predicted=keys[order[0]];confidence=exps[order[0]]/total
+    verified=guarded_key(ctx)
+    selected=predicted if confidence>=threshold and predicted==verified else "@unknown"
+    return {"predicted_key":predicted,"confidence":confidence,"guarded_key":verified,
+            "selected_key":selected,"raw_answer":answer_value(predicted,evidence),
+            "answer":answer_value(selected,evidence),"verified_agreement":selected==predicted,
+            "method":FEATURE_VERSION,"scope":"Exact declared source fields, no inherited-class totals, physical measurements or code approval."}
