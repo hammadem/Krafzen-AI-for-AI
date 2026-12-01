@@ -15,7 +15,7 @@ from PIL import Image, ImageDraw, ImageFont
 from PIL.PngImagePlugin import PngInfo
 
 from app.db.supabase_client import db
-from app.db.queries.file_queries import create_file
+from app.db.queries.file_queries import create_file, get_file
 from app.db.queries.project_queries import get_project
 from app.routes.asbuilt_routes import _read_dxf
 from app.services.project_source_service import resolve_project_source
@@ -27,13 +27,17 @@ from app.services.chat_history_service import chat_history_service
 from app.utils.storage_service import storage_service
 
 NATIVE_PREFIX = "NATIVE MEASURED CAD — "
-NATIVE_METHODS = {"parametric_room_v1","parametric_layout_v1"}
+NATIVE_METHODS = {"parametric_room_v1","parametric_layout_v1","dxf_entity_revision_v1","dxf_opened_source_v1"}
 
 
 def command_kind(command):
     """Reserve only explicit measured CAD commands; normal prompts stay unchanged."""
     text=command.strip()
     lower=text.lower()
+    if lower.startswith("/open "):
+        return "open",text[6:].strip()
+    if lower.startswith("/entity "):
+        return "entity",text[8:].strip()
     if lower.startswith("/cad "):
         inner=text[5:].strip()
         return ("layout" if inner.lower().startswith("layout ") else "create"),inner
@@ -44,6 +48,9 @@ def command_kind(command):
     if lower.startswith("/edit "):
         return "edit",text[6:].strip()
     if lower.startswith("room ") and " width " in lower and " length " in lower:
+        return "create",text
+    import re
+    if re.match(r"(?:create|design|make) (?:a )?room (?:called|named) ",lower) or re.match(r"(?:create|design|make) (?:a )?\d+(?:\.\d+)? (?:by|x) \d",lower):
         return "create",text
     return None,None
 
@@ -76,7 +83,7 @@ def make_preview(raw, geometry):
                 draw.ellipse((x-radius,y-radius,x+radius,y+radius),outline=color,width=2)
             elif kind=="text":
                 draw.text(pixel(shape["point"]),shape["text"],font=small,fill=color)
-    caption=(f"{geometry['room_count']} rooms | total clear area {geometry['interior_clear_area_m2']:.3f} m²" if geometry.get("room_count") else f"Exterior: {geometry['exterior_width_m']:.3f} m × {geometry['exterior_length_m']:.3f} m | wall {geometry['wall_thickness_m']:.3f} m")
+    caption=(f"{geometry['room_count']} rooms | total clear area {geometry['interior_clear_area_m2']:.3f} m²" if geometry.get("room_count") else f"Exterior: {geometry['exterior_width_m']:.3f} m × {geometry['exterior_length_m']:.3f} m | wall {geometry['wall_thickness_m']:.3f} m" if geometry.get("exterior_width_m") is not None else f"Source DXF: {report['entity_count']} entities | INSUNITS {report['insunits']}")
     draw.text((25,665),caption,font=label,fill="black")
     draw.text((25,700),"Partial XY preview. Native DXF contains exact geometry and dimension entities.",font=small,fill="black")
     draw.text((25,725),"Not a construction drawing or compliance approval.",font=small,fill="black")
@@ -149,8 +156,45 @@ async def create_chat_native(command_kind,command,session_id,project_id,user,pre
     if not project or project.get("archived_at") or project.get("workspace_id"):
         raise HTTPException(status_code=409,detail="An active personal project is required for native CAD")
     parent=None
+    parent_hash=None
     try:
-        if command_kind=="layout":
+        if command_kind=="open":
+            from app.services.chat_entity_commands import parse_open
+            filename=parse_open(command)
+            result=await run_in_threadpool(lambda:db.table("files").select("id").eq("project_id",project_id)
+                .eq("file_type","dxf").eq("name",filename).is_("archived_at","null").limit(2).execute())
+            rows=result.data or []
+            if len(rows)!=1:
+                raise HTTPException(status_code=409 if rows else 404,detail="Use the exact unique active project DXF filename")
+            parent=await get_file(str(rows[0]["id"]),user)
+            if not parent or str(parent.get("project_id"))!=project_id or parent.get("archived_at"):
+                raise HTTPException(status_code=404,detail="Source drawing not found")
+            raw=await _read_dxf(str(parent["id"]),project_id,user)
+            parent_hash=sha256(raw).hexdigest()
+            source_meta=parent.get("import_metadata") or {}
+            if source_meta.get("generation_method") in NATIVE_METHODS and source_meta.get("source_sha256")==parent_hash:
+                geometry={**source_meta}
+            else:
+                geometry={"type":"cad","generation_method":"dxf_opened_source_v1","engineering_accuracy_verified":False,
+                    "requires_professional_review":True}
+            geometry["source_name"]=filename
+        elif command_kind=="entity":
+            from app.services.chat_entity_commands import parse_entity_command
+            from app.services.dxf_entity_editor import edit_dxf
+            parent=await previous_native_source(session_id,previous_image,user)
+            if str(parent["project_id"])!=project_id:
+                raise HTTPException(status_code=404,detail="Source drawing not in current project")
+            original=await _read_dxf(str(parent["id"]),project_id,user)
+            parent_hash=sha256(original).hexdigest()
+            if parent_hash!=parent["import_metadata"]["source_sha256"]:
+                raise HTTPException(status_code=409,detail="Source drawing integrity mismatch")
+            operation=parse_entity_command(command)
+            raw,report,_=await run_in_threadpool(edit_dxf,original,operation)
+            geometry={"type":"cad","generation_method":"dxf_entity_revision_v1","operation":operation,
+                      "source_name":str(parent.get("name") or "Drawing.dxf"),
+                      "engineering_accuracy_verified":False,"requires_professional_review":True,
+                      "parametric_spec_invalidated":True,"insunits":report["insunits"]}
+        elif command_kind=="layout":
             from app.services.layout_brief_service import parse_layout_brief
             from app.services.parametric_layout_service import build_layout_dxf
             candidate=await run_in_threadpool(parse_layout_brief,command)
@@ -170,11 +214,13 @@ async def create_chat_native(command_kind,command,session_id,project_id,user,pre
                 from app.services.parametric_layout_service import build_layout_dxf
                 spec=await run_in_threadpool(revise_layout,parent["import_metadata"]["spec"],command)
                 raw,geometry=await run_in_threadpool(build_layout_dxf,spec)
-            else:
+            elif parent["import_metadata"]["generation_method"]=="parametric_room_v1":
                 spec,_=await run_in_threadpool(propose_room_edit,parent["import_metadata"],command)
                 raw,geometry=await run_in_threadpool(lambda:build_room_dxf(name=spec["room_name"],
                     width_m=spec["exterior_width_m"],length_m=spec["exterior_length_m"],
                     wall_thickness_m=spec["wall_thickness_m"],openings=spec["openings"]))
+            else:
+                raise ValueError("Freeform drawing supports /entity commands, not parametric edits")
         else:
             spec,_=await run_in_threadpool(parse_explicit_room,command)
             raw,geometry=await run_in_threadpool(lambda:build_room_dxf(name=spec["room_name"],
@@ -188,7 +234,7 @@ async def create_chat_native(command_kind,command,session_id,project_id,user,pre
     geometry.update(source_sha256=sha256(raw).hexdigest(),chat_session_id=session_id,
         chat_preview_sha256=sha256(preview.encode("utf-8")).hexdigest())
     if parent:
-        geometry.update(parent_file_id=str(parent["id"]),parent_source_sha256=parent["import_metadata"]["source_sha256"])
+        geometry.update(parent_file_id=str(parent["id"]),parent_source_sha256=parent_hash or parent["import_metadata"]["source_sha256"])
     job_id=await resolve_project_source(user,project_id=project_id)
     uid=str(user["user_id"])
     path=f"{uid}/{project_id}/generated/{job_id}/chat_{uuid4().hex}.dxf"
@@ -203,7 +249,7 @@ async def create_chat_native(command_kind,command,session_id,project_id,user,pre
     try:
         record=await create_file({"job_id":job_id,"project_id":project_id,"bucket":bucket,"path":path,
             "file_type":"dxf","mime_type":"application/dxf","size_bytes":len(raw),
-            "name":(geometry.get("room_name") or geometry["spec"]["name"])+".dxf","import_metadata":geometry,
+            "name":((geometry.get("source_name") or "Drawing.dxf").removesuffix(".dxf")[:100]+(" - opened" if command_kind=="open" else " - edited")+".dxf" if command_kind in ("open","entity") else (geometry.get("room_name") or geometry["spec"]["name"])+".dxf"),"import_metadata":geometry,
             "version":int(parent.get("version") or 1)+1 if parent else 1},user)
         if not record or not record.get("id") or record.get("error"):
             raise RuntimeError("Native drawing metadata unavailable")
@@ -212,7 +258,9 @@ async def create_chat_native(command_kind,command,session_id,project_id,user,pre
         except Exception:pass
         raise HTTPException(status_code=503,detail="Native drawing persistence unavailable") from exc
     prefix=NATIVE_PREFIX+("Revision saved; original retained. " if parent else "Drawing saved. ")
-    if geometry.get("room_count"):
+    if command_kind in ("open","entity"):
+        summary=NATIVE_PREFIX+("Source opened as a private byte-identical working copy. " if command_kind=="open" else "Entity revision saved; original retained. Parametric dimensions are no longer asserted. ")+f"Source: {geometry['source_name']}. Inspect actual layers and handles. Drawing units remain unchanged. Professional review required."
+    elif geometry.get("room_count"):
         summary=prefix+f"{geometry['spec']['name']}: {geometry['room_count']} rooms, total clear area {geometry['interior_clear_area_m2']:.3f} m². "+geometry["limitations"]
         if geometry.get("placement"):
             summary+=" "+geometry["placement"]["limitations"]

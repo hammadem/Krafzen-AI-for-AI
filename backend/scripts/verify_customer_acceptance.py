@@ -682,6 +682,26 @@ def main():
             a=upload(j,"original.dxf",drawing())
             b=upload(j,"revised.dxf",drawing(100,-50,True))
             note("A/D","Actual scanned original and revised DXF imports")
+            # Open actual imported DXF in the original chat, preserving bytes and version.
+            editing_doc=ezdxf.new("R2010");editing_doc.units=6
+            editing_line=editing_doc.modelspace().add_line((0,0),(3,0))
+            stream=io.StringIO();editing_doc.write(stream);editing_raw=stream.getvalue().encode()
+            editing_id=upload(j,"chat-edit-source.dxf",editing_raw)
+            opened=check(client.post(base+"/chat/generate",headers=headers,json={"session_id":linked["id"],"message":'/open "chat-edit-source.dxf"'})).json()
+            opened_evidence=check(client.get(base+"/chat/message/"+opened["message_id"]+"/drawing-evidence",headers=headers)).json()
+            assert opened_evidence["mode"]=="native_measured" and opened_evidence["geometry"]=={}
+            assert opened_evidence["source_sha256"]==__import__("hashlib").sha256(editing_raw).hexdigest()
+            payload={"image_url":opened["image_url"],"message_id":opened["message_id"],"file_type":"dxf"}
+            assert check(client.post(base+"/chat/design-file",headers=headers,json=payload)).content==editing_raw
+            annotated=check(client.post(base+"/chat/generate",headers=headers,json={"session_id":linked["id"],"message":'/entity text "Review required" at 1 1 height 0.2 drawing units layer "NOTES"',"previous_image_url":opened["image_url"]})).json()
+            annotated_evidence=check(client.get(base+"/chat/message/"+annotated["message_id"]+"/drawing-evidence",headers=headers)).json()
+            assert annotated_evidence["file_id"]!=opened_evidence["file_id"]
+            assert annotated_evidence["geometry"]=={} and annotated_evidence["insunits"]==6
+            assert any(l["name"]=="NOTES" and any(s.get("text")=="Review required" for s in l["shapes"]) for l in annotated_evidence["layers"])
+            assert check(client.post(base+"/chat/design-file",headers=headers,json=payload)).content==editing_raw
+            check(client.get(base+"/chat/message/"+opened["message_id"]+"/drawing-evidence",headers=other),404)
+            note("Imported CAD chat","Actual scanned DXF opens in original canvas, exact original export, native text annotation persisted separately, units and access retained")
+
             from PIL import Image,ImageDraw,ImageFont
             crop=Image.new("RGB",(1000,400),"white")
             ImageDraw.Draw(crop).text((80,80),"ROOM 101 WIDTH 3200 MM",font=ImageFont.truetype("DejaVuSans.ttf",42),fill="black")

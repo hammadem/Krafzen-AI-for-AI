@@ -14,7 +14,7 @@ EDITABLE={"LINE","LWPOLYLINE","CIRCLE","ARC","TEXT"}
 
 class EditOperation(BaseModel):
     model_config=ConfigDict(extra="forbid",strict=True)
-    action: Literal["move","copy","delete","layer","add_line","add_circle"]
+    action: Literal["move","copy","delete","layer","add_line","add_circle","add_text","rotate","scale"]
     handle: str|None=Field(default=None,pattern=r"^[0-9A-Fa-f]{1,16}$")
     dx: float|None=Field(default=None,ge=-1e6,le=1e6,allow_inf_nan=False)
     dy: float|None=Field(default=None,ge=-1e6,le=1e6,allow_inf_nan=False)
@@ -23,6 +23,10 @@ class EditOperation(BaseModel):
     x2: float|None=Field(default=None,ge=-1e8,le=1e8,allow_inf_nan=False)
     y2: float|None=Field(default=None,ge=-1e8,le=1e8,allow_inf_nan=False)
     radius: float|None=Field(default=None,gt=0,le=1e6,allow_inf_nan=False)
+    text: str|None=Field(default=None,min_length=1,max_length=240)
+    height: float|None=Field(default=None,gt=0,le=1e5,allow_inf_nan=False)
+    angle_deg: float|None=Field(default=None,ge=-360,le=360,allow_inf_nan=False)
+    factor: float|None=Field(default=None,gt=0,le=100,allow_inf_nan=False)
     layer: str|None=Field(default=None,min_length=1,max_length=80)
 
 
@@ -36,7 +40,10 @@ def edit_dxf(raw, operation):
         "delete":{"action","handle"},
         "layer":{"action","handle","layer"},
         "add_line":{"action","x1","y1","x2","y2","layer"},
-        "add_circle":{"action","x1","y1","radius","layer"}
+        "add_circle":{"action","x1","y1","radius","layer"},
+        "add_text":{"action","x1","y1","height","text","layer"},
+        "rotate":{"action","handle","angle_deg","x1","y1"},
+        "scale":{"action","handle","factor","x1","y1"}
     }[op.action]
     if set(data)!=expected:
         raise ValueError("Complete exactly the selected editing operation")
@@ -60,6 +67,10 @@ def edit_dxf(raw, operation):
         m.add_line((op.x1,op.y1),(op.x2,op.y2),dxfattribs={"layer":op.layer})
     elif op.action=="add_circle":
         m.add_circle((op.x1,op.y1),op.radius,dxfattribs={"layer":op.layer})
+    elif op.action=="add_text":
+        if any(ord(c)<32 for c in op.text) or "\\" in op.text or "%%" in op.text:
+            raise ValueError("Use plain single-line annotation text")
+        m.add_text(op.text,dxfattribs={"layer":op.layer,"height":op.height,"insert":(op.x1,op.y1)})
     else:
         entity=next((e for e in m if str(e.dxf.handle).upper()==op.handle.upper()),None)
         if entity is None or entity.dxftype() not in EDITABLE:
@@ -71,6 +82,13 @@ def edit_dxf(raw, operation):
             m.delete_entity(entity)
         elif op.action=="layer":
             entity.dxf.layer=op.layer
+        elif op.action in ("rotate","scale"):
+            from ezdxf.math import Matrix44
+            from math import radians
+            if op.action=="rotate" and op.angle_deg==0 or op.action=="scale" and op.factor==1:
+                raise ValueError("Specify a nontrivial transformation")
+            transform=Matrix44.z_rotate(radians(op.angle_deg)) if op.action=="rotate" else Matrix44.scale(op.factor,op.factor,op.factor)
+            entity.transform(Matrix44.chain(Matrix44.translate(-op.x1,-op.y1,0),transform,Matrix44.translate(op.x1,op.y1,0)))
         else:
             if op.dx==0 and op.dy==0:
                 raise ValueError("Enter a nonzero displacement")
