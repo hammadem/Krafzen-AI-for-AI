@@ -65,6 +65,19 @@ def main():
         except Exception as exc:errors[x["path"]]=str(exc)[:200]
     print("ENGIWORLD DRAWINGS "+json.dumps({"downloaded":len(acquired),"bytes":used,"excluded":errors}),flush=True)
     (out/"drawing_manifest.json").write_text(json.dumps({"dataset_revision":rev,"source_revision":GREV,"manifest_sha256":hashlib.sha256(manifest_raw).hexdigest(),"drawings":acquired,"excluded":errors},indent=2))
+    # Dataset-level MIT is not sufficient evidence for third-party source drawings.
+    # The intake artifact is deliberately NOT a training corpus. A qualified
+    # rights reviewer must verify the original source/license per exact image hash.
+    rights=[{"asset_path":x["path"],"sha256":x["sha256"],"publisher_task_id":x["task_id"],
+             "reported_source":x["source"],"publisher_dataset_revision":rev,
+             "publisher_release_license":"MIT","original_source_url":None,
+             "original_asset_license":None,"permission_evidence_url":None,
+             "commercial_training_approved":False,"training_eligible":False,
+             "review_status":"pending_independent_rights_review"} for x in acquired]
+    (out/"asset_rights_register.json").write_text(json.dumps({"training_eligible_count":0,
+        "policy":"No source drawing is eligible until original asset rights are independently verified; preserve existing notices and benchmark isolation.",
+        "publisher_dataset":"https://huggingface.co/datasets/HongchengGao/EngiWorld-Tasks",
+        "assets":rights},indent=2))
     # Independent STEP inspection using OpenCASCADE, not FreeCAD benchmark evaluator.
     import cadquery as cq
     results=[]
@@ -99,9 +112,11 @@ def main():
             "reference_solids_checked":sum(bool(r["checks"]) for r in results),"reference_solids_all_passed":sum(r["all_passed"] for r in results),
             "numeric_and_occupancy_checks":len(checks),"checks_passed":sum(c["passed"] for c in checks),"reference_results":results,
             "scope":"Independent OpenCASCADE check of published native reference gold assets. Does not test Krafzen generated reconstruction or certify engineering design. Human review not performed.",
-            "production_approved":False}
+            "training_eligible_drawings":0,"asset_rights_review_complete":False,"production_approved":False}
     (out/"evaluation.json").write_text(json.dumps(report,indent=2)+"\n")
     print("ENGIWORLD VALIDATION "+json.dumps({k:v for k,v in report.items() if k!="reference_results"}),flush=True)
     print("ENGIWORLD ERRORS "+json.dumps([r for r in results if not r["all_passed"]]),flush=True)
-    if len(acquired)<30 or report["reference_solids_checked"]<5:raise ValueError("Insufficient acquired reference evidence")
+    if len(acquired)<30 or report["reference_solids_checked"]!=10:raise ValueError("Insufficient acquired reference evidence")
+    if report["reference_solids_all_passed"]!=10 or not checks or report["checks_passed"]!=len(checks):
+        raise ValueError("Reference geometry validation failed")
 if __name__=="__main__":main()
