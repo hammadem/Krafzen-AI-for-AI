@@ -56,3 +56,18 @@ def test_natural_declared_quantities_and_drawing_inspection():
 def test_ambiguous_area_not_guessed():
     with pytest.raises(ValueError):
         parse_file_question("What is the total slab area?")
+
+
+def test_named_storey_and_inventory_questions():
+    kind,name,req=parse_file_question('How many walls are on floor "Level 1" in "Office.ifc"?')
+    assert (kind,name,req.mode,req.entity_class,req.storey_name)==("ifc","Office.ifc","count","IfcWall","Level 1")
+    _,_,req=parse_file_question('List spaces on storey "Ground"')
+    assert req.mode=="elements" and req.storey_name=="Ground"
+    _,name,req=parse_file_question('List floors in "Office.ifc"')
+    assert name=="Office.ifc" and req.mode=="storeys"
+
+def test_missing_property_question():
+    _,name,req=parse_file_question('Which walls are missing property "FireRating" in set "Pset_WallCommon" in "Office.ifc"?')
+    assert (name,req.mode,req.entity_class,req.property_name,req.set_name)==("Office.ifc","missing_property","IfcWall","FireRating","Pset_WallCommon")
+    with pytest.raises(ValueError):
+        parse_file_question('How many walls on floor "Level 1" in "Office.ifc" other project')
