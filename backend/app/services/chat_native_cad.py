@@ -278,30 +278,42 @@ async def create_ifc_from_chat(command,session_id,project_id,user,previous_image
     import re
     from app.services.cad_command_service import VALUE,metre
     from app.services.parametric_ifc_service import build_space_ifc
+    from app.services.ifc_component_authoring import parse_component_clause, MAX_COMPONENTS
+    if not isinstance(command,str) or len(command)>8000:
+        raise HTTPException(status_code=422,detail="Use a measured IFC brief of at most 8000 characters")
     clauses=[c.strip() for c in command.strip().split(";")]
     match=re.fullmatch(r"/ifc height "+VALUE,clauses[0],re.I)
     if not match:
         raise HTTPException(status_code=422,detail="Use /ifc height 2.8 m; walls; door height 2.1 m; window sill 900 mm; window height 1.2 m")
     height=metre(match[1],match[2])
     options=None
+    components=[]
     seen=set()
     for clause in clauses[1:]:
         if clause.lower()=="walls" and options is None:
             options={}
             continue
         item=re.fullmatch(r"(door height|window sill|window height) "+VALUE,clause,re.I)
-        if options is None or not item or item[1].lower() in seen:
-            raise HTTPException(status_code=422,detail="IFC walls and each opening height must be explicit")
-        field=item[1].lower();seen.add(field)
-        options[{"door height":"door_height_m","window sill":"window_sill_m","window height":"window_height_m"}[field]]=metre(item[2],item[3])
+        if item:
+            if options is None or item[1].lower() in seen:
+                raise HTTPException(status_code=422,detail="IFC walls and each opening height must be explicit")
+            field=item[1].lower();seen.add(field)
+            options[{"door height":"door_height_m","window sill":"window_sill_m","window height":"window_height_m"}[field]]=metre(item[2],item[3])
+            continue
+        try:
+            if len(components)>=MAX_COMPONENTS:
+                raise ValueError("Too many components")
+            components.append(parse_component_clause(clause))
+        except ValueError as exc:
+            raise HTTPException(status_code=422,detail="Provide explicit component name, XYZ coordinates, dimensions and units; pipe and duct require axis and wall thickness") from exc
     parent=await previous_native_source(session_id,previous_image,user)
     if str(parent["project_id"])!=project_id or parent["import_metadata"].get("generation_method")!="parametric_layout_v1":
         raise HTTPException(status_code=422,detail="Select a saved measured multi-room layout for IFC authoring")
     meta=parent["import_metadata"]
     try:
-        raw,geometry=await run_in_threadpool(build_space_ifc,meta["spec"],height,options)
+        raw,geometry=await run_in_threadpool(build_space_ifc,meta["spec"],height,options,components)
     except ValueError as exc:
-        raise HTTPException(status_code=422,detail="Invalid or missing vertical measurements for the selected layout") from exc
+        raise HTTPException(status_code=422,detail="Invalid or missing vertical measurements or component geometry for the selected layout") from exc
     except (ImportError,RuntimeError) as exc:
         raise HTTPException(status_code=503,detail="IFC authoring runtime unavailable") from exc
     if len(raw)>40*1024*1024:
@@ -319,7 +331,7 @@ async def create_ifc_from_chat(command,session_id,project_id,user,previous_image
             file_options={"content-type":"application/octet-stream","upsert":"false"}))
     except Exception as exc:
         raise HTTPException(status_code=503,detail="IFC storage unavailable") from exc
-    filename=meta["spec"]["name"]+" - "+("spaces and walls" if options is not None else "clear spaces")+".ifc"
+    filename=meta["spec"]["name"]+" - "+("spaces and walls" if options is not None else "clear spaces")+(" with components" if components else "")+".ifc"
     try:
         record=await create_file({"job_id":job_id,"project_id":project_id,"bucket":bucket,"path":path,
             "file_type":"ifc","mime_type":"application/octet-stream","size_bytes":len(raw),
@@ -332,6 +344,7 @@ async def create_ifc_from_chat(command,session_id,project_id,user,previous_image
         raise HTTPException(status_code=503,detail="IFC persistence unavailable") from exc
     answer=(f"IFC4 model saved to the current project: {filename}\n"
         f"{geometry['space_count']} spaces, {geometry['wall_count']} wall solids, {geometry['opening_void_count']} opening voids. "
+        f"Explicit components: {geometry['component_count']} ({geometry['component_counts']}). "
         f"Clear height {height:.3f} m. Source layout version {parent.get('version') or 1}.\n"
         f"File ID: {record['id']}\nSHA-256: {geometry['source_sha256']}\n"
         f"{geometry['limitations']}\nOpen this file in the existing BIM Models viewer or ask /model count IfcSpace in \"{filename}\".")
