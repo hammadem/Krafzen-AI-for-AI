@@ -1184,6 +1184,7 @@ export default function WorkspaceLayout() {
               <p className="text-xs text-gray-400">State explicit units and design requirements in your prompt. Project metadata, scale and measured geometry are managed in the linked project and CAD tools.</p>
               <Link className="underline" href="/workspace/projects">Manage projects</Link>
               <p className="text-xs text-gray-400">Measured CAD in this workspace: <code>room Kitchen width 12 ft length 10 ft wall 200 mm; door south at 1 m width 900 mm</code>. Select the saved drawing and type <code>/edit set width to 6 m</code> to save a revision.</p>
+              <p className="text-xs text-gray-400">Ask about a file already saved in this project: <code>/drawing inspect "plan.dxf"</code> or <code>/model count IfcWall in "model.ifc"</code>. Use the exact filename; answers cite the stored source and its revision.</p>
               <div className="workspace-param-label">Raster conversion format</div>
               <div className="workspace-seg" role="group" aria-label="Raster conversion format">
                 {(['DXF','DWG'] as const).map(format=><button key={format} type="button" className={`workspace-seg-btn ${outputFormat===format?'active':''}`} aria-pressed={outputFormat===format} onClick={()=>setOutputFormat(format)}>{format}</button>)}
