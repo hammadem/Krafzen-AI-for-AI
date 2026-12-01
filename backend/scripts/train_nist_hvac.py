@@ -25,13 +25,13 @@ def timestamp(df):
     for c in df.columns:
         if not re.search(r"date|time|stamp",str(c),re.I):continue
         if pd.api.types.is_numeric_dtype(df[c]):continue
-        t=pd.to_datetime(df[c],format="mixed",errors="coerce")
-        if t.notna().mean()>.97 and t.dt.year.between(2013,2016).mean()>.97:
+        t=pd.to_datetime(df[c],format="mixed",errors="coerce",utc=True)
+        if t.notna().mean()>.97 and t.dt.year.between(2013,2016).mean()>.97 and t.nunique()>7500:
             return c,t
     # Separate date/time fields.
     for d in [c for c in df if re.search("date",str(c),re.I)]:
         for h in [c for c in df if re.search("time",str(c),re.I) and c!=d]:
-            t=pd.to_datetime(df[d].astype(str)+" "+df[h].astype(str),format="mixed",errors="coerce")
+            t=pd.to_datetime(df[d].astype(str)+" "+df[h].astype(str),format="mixed",errors="coerce",utc=True)
             if t.notna().mean()>.97 and t.dt.year.between(2013,2016).mean()>.97:return (d,h),t
     raise ValueError("No verified hourly timestamp field")
 
