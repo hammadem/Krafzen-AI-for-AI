@@ -690,6 +690,41 @@ async def create_chat_session(request: CreateSessionRequest, user_data: dict = D
         logger.exception("Error creating session")
         raise HTTPException(status_code=503, detail="Chat session unavailable")
 
+@router.get("/chat/message/{message_id}/drawing-evidence")
+async def chat_drawing_evidence(message_id: UUID, user_data: dict = Depends(require_auth)):
+    """Read the actual saved assistant source, not user-supplied drawing metadata."""
+    from app.db.supabase_client import db
+    context = await chat_history_service.get_assistant_message_context(str(message_id), user_data["user_id"])
+    if not context:
+        raise HTTPException(status_code=404, detail="Saved drawing not found")
+    result = await run_in_threadpool(lambda: db.table("chat_messages").select("id,session_id,image_url,content")
+        .eq("id",str(message_id)).eq("session_id",context["session_id"]).limit(1).execute())
+    rows = result.data or []
+    if not rows or not rows[0].get("image_url"):
+        raise HTTPException(status_code=404,detail="Saved drawing not found")
+    row=rows[0]
+    evidence={"message_id":str(message_id),"mode":"raster_unverified","layers":[],
+              "engineering_accuracy_verified":False,"limitations":"Raster preview only. No independently measured dimensions or semantic CAD layers."}
+    if not qa_generation_allowed(settings) or row.get("content")!=QA_NOTICE:
+        return evidence
+    expected=await run_in_threadpool(synthetic_floor_plan)
+    if row["image_url"]!=expected:
+        return evidence
+    from app.services.qa_generation import write_layered_fixture
+    def inventory():
+        import ezdxf
+        from collections import Counter
+        with tempfile.TemporaryDirectory(prefix="qa-drawing-evidence-") as folder:
+            path=os.path.join(folder,"fixture.dxf")
+            write_layered_fixture(path)
+            doc=ezdxf.readfile(path)
+            counts=Counter(e.dxf.layer for e in doc.modelspace())
+            return [{"name":name,"entity_count":count} for name,count in sorted(counts.items())]
+    evidence.update(mode="synthetic_qa",layers=await run_in_threadpool(inventory),
+                    limitations="Synthetic QA fixture layer inventory from the actual native export. Not a customer design, and not verified engineering geometry.")
+    return evidence
+
+
 @router.get("/chat/history")
 async def get_chat_history(user_data: dict = Depends(require_auth)):
     """
