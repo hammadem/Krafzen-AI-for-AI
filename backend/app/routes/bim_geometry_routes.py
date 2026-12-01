@@ -116,9 +116,10 @@ async def _read_verified_ifc(file_id: UUID, user: dict):
 
 
 class ModelQuery(BaseModel):
-    mode: Literal["count", "elements", "properties", "missing_property", "quantity"]
+    mode: Literal["count", "elements", "properties", "missing_property", "quantity", "storeys"]
     entity_class: Literal["IfcElement", "IfcWall", "IfcSlab", "IfcDoor", "IfcWindow", "IfcSpace", "IfcColumn", "IfcBeam", "IfcStair", "IfcRoof", "IfcDistributionElement"] = "IfcElement"
     storey_guid: str | None = Field(default=None, min_length=22, max_length=22)
+    storey_name: str | None = Field(default=None, min_length=1, max_length=160)
     element_guid: str | None = Field(default=None, min_length=22, max_length=22)
     set_name: str | None = Field(default=None, min_length=1, max_length=120)
     property_name: str | None = Field(default=None, min_length=1, max_length=120)
@@ -152,6 +153,12 @@ def _run_source_query(raw: bytes, request: dict) -> dict:
 
 @router.post("/files/{file_id}/query")
 async def query_ifc_source(file_id: UUID, request: ModelQuery, user: dict = Depends(require_auth)):
+    if request.storey_guid and request.storey_name is not None:
+        raise HTTPException(status_code=422, detail="Select a storey by GlobalId or exact name, not both")
+    if request.storey_name is not None and not request.storey_name.strip():
+        raise HTTPException(status_code=422, detail="Storey name cannot be blank")
+    if (request.storey_guid or request.storey_name is not None) and request.mode in {"properties", "storeys"}:
+        raise HTTPException(status_code=422, detail="Storey filters apply to element and quantity queries")
     if request.mode == "properties" and not request.element_guid:
         raise HTTPException(status_code=422, detail="Select an element GlobalId")
     if request.mode in {"quantity", "missing_property"} and (not (request.set_name or "").strip() or not (request.property_name or "").strip()):
