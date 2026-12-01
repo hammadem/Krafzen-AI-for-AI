@@ -7,11 +7,12 @@ import BuildingCodePanel from "@/components/compliance/BuildingCodePanel";
 import MultidisciplinePanel from "@/components/compliance/MultidisciplinePanel";
 import ReviewDeclarationPanel from "@/components/compliance/ReviewDeclarationPanel";
 import {
-    createAdaAssessment, getProjectFiles, getAllProjects,
+    createAdaAssessment, getAllFiles, getAllJobs, getAllProjects,
     getProjectAdaAssessments, getComplianceReportPdf,
 } from "@/lib/api/api";
 
-type Project = { id: string; title?: string | null; input_text?: string | null };
+type Project = { id: string; input_text?: string | null };
+type Job = { id: string };
 type EvidenceFile = { id: string; name?: string | null; file_type: string };
 type Finding = {
     rule_id: string; section_reference: string; result: "pass" | "fail" | "unknown";
@@ -98,8 +99,7 @@ export default function CompliancePage() {
             }
             if (active) {
                 setProjects(all);
-                const requested=new URLSearchParams(window.location.search).get("project");
-                setProjectId(all.some(p=>p.id===requested)?requested!:all.length===1?all[0].id:"");
+                setProjectId(all[0]?.id || "");
             }
         }
         void load().catch((cause: unknown) => {
@@ -114,17 +114,25 @@ export default function CompliancePage() {
         if (!user?.access_token || !projectId) return;
         let active = true;
         async function load() {
-            const [saved, filesResult] = await Promise.all([
-                getProjectAdaAssessments(user,projectId),getProjectFiles(user,projectId)
+            const [saved, jobsResult] = await Promise.all([
+                getProjectAdaAssessments(user, projectId), getAllJobs(user, projectId),
             ]);
-            if(!saved.ok||!filesResult.ok)throw Error(saved.error?.message||filesResult.error?.message||"Evidence unavailable");
-            const found=list<EvidenceFile>(filesResult.data);
+            if (!saved.ok || !jobsResult.ok) throw new Error(
+                saved.error?.message || jobsResult.error?.message || "Compliance history unavailable"
+            );
+            const jobs = list<Job>(jobsResult.data);
+            if (jobs.length > 100) throw new Error("Project exceeds 100 jobs; select a smaller project");
+            const found: EvidenceFile[] = [];
+            for (const job of jobs) {
+                const result = await getAllFiles(user, job.id);
+                if (!result.ok) throw new Error(result.error?.message || "Evidence files unavailable");
+                found.push(...list<EvidenceFile>(result.data));
+            }
             if (!active) return;
             const records = list<Assessment>(saved.data);
             setHistory(records);
             setSelected(records[0] || null);
-            setFiles(found);
-            const requested=new URLSearchParams(window.location.search).get("file");if(requested&&found.some(f=>f.id===requested))setSourceFile(requested);
+            setFiles([...new Map(found.map(f => [f.id, f])).values()]);
         }
         void load().catch((cause: unknown) => {
             if (active) setError(cause instanceof Error ? cause.message : "Evidence unavailable");
@@ -230,8 +238,8 @@ export default function CompliancePage() {
                                     <select aria-label="Compliance project" value={projectId}
                                         onChange={e => setProjectId(e.target.value)}
                                         className="mt-1 w-full rounded-lg border border-white/20 bg-slate-900 p-2">
-                                        <option value="">{projects.length?"Choose a project":"No projects"}</option>
-                                        {projects.map(p => <option key={p.id} value={p.id}>{p.title || p.input_text || "Untitled project"}</option>)}
+                                        {projects.length === 0 && <option value="">No projects</option>}
+                                        {projects.map(p => <option key={p.id} value={p.id}>{p.input_text || p.id}</option>)}
                                     </select>
                                 </label>
                                 <label className="block text-sm">Evidence file (optional; measurements are still user declared)
