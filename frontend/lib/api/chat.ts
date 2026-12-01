@@ -346,3 +346,22 @@ export async function transcribeAudio(audioBlob: Blob, token?: string): Promise<
     const data = await response.json();
     return data.text;
 }
+
+
+export interface ChatDrawingEvidence {
+    message_id: string;
+    mode: "synthetic_qa" | "raster_unverified";
+    layers: {name:string; entity_count:number}[];
+    engineering_accuracy_verified: false;
+    limitations: string;
+}
+
+export async function fetchChatDrawingEvidence(messageId:string,token:string,signal?:AbortSignal):Promise<ChatDrawingEvidence>{
+    const response=await fetch(`${getApiBaseUrl()}/api/v1/chat/message/${encodeURIComponent(messageId)}/drawing-evidence`,{
+        headers:{Authorization:`Bearer ${token}`},cache:"no-store",signal
+    });
+    if(!response.ok)throw Error("Saved drawing evidence unavailable ("+response.status+").");
+    const data=await response.json() as ChatDrawingEvidence;
+    if(data.message_id!==messageId||!Array.isArray(data.layers)||data.engineering_accuracy_verified!==false)throw Error("Invalid drawing evidence.");
+    return data;
+}
