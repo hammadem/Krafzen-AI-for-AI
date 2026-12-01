@@ -7,10 +7,11 @@ import { useAuth } from "@/context/AuthContext";
 import AsBuiltDifferenceOverlay, { type AsBuiltPreview } from "@/components/asbuilt/AsBuiltDifferenceOverlay";
 import {
     createAsBuiltComparison, getAsBuiltComparisons, getAsBuiltComparisonPdf, getAllProjects,
-    getProjectFiles,
+    getAllJobs, getAllFiles,
 } from "@/lib/api/api";
 
-type Project = { id: string; title?: string | null; input_text?: string | null };
+type Project = { id: string; input_text?: string | null };
+type Job = { id: string };
 type Drawing = { id: string; name?: string | null; file_type: string; created_at?: string | null };
 type Comparison = {
     id: string; created_at?: string; original_file_id: string; revised_file_id: string;
@@ -71,8 +72,7 @@ export default function AsBuiltPage() {
             }
             if (active) {
                 setProjects(found);
-                const requested=new URLSearchParams(window.location.search).get("project");
-                setProject(prior=>found.some(p=>p.id===prior)?prior:found.some(p=>p.id===requested)?requested!:found.length===1?found[0].id:"");
+                setProject((prior) => found.some((p) => p.id === prior) ? prior : found[0]?.id || "");
             }
         };
         void load().catch((err: unknown) => {
@@ -89,9 +89,22 @@ export default function AsBuiltPage() {
         let active = true;
         setLoading(true); setError(null);
         const load = async () => {
-            const [fileResponse,savedResponse]=await Promise.all([getProjectFiles(user,project),getAsBuiltComparisons(user,project)]);
-            fail(fileResponse);fail(savedResponse);
-            const collected=list<Drawing>(fileResponse.data).filter(f=>f.file_type?.toLowerCase()==="dxf");
+            const [jobResponse, savedResponse] = await Promise.all([
+                getAllJobs(user, project), getAsBuiltComparisons(user, project),
+            ]);
+            fail(jobResponse); fail(savedResponse);
+            const jobs = list<Job>(jobResponse.data);
+            const collected: Drawing[] = [];
+            // Limit to bounded sequential reads; never silently claim a complete
+            // file history if the project has more than 100 jobs.
+            if (jobs.length > 100) throw new Error("Project has more than 100 jobs; use project-specific history filters.");
+            for (const job of jobs) {
+                const response = await getAllFiles(user, job.id);
+                fail(response);
+                collected.push(...list<Drawing>(response.data).filter(
+                    (file) => file.file_type?.toLowerCase() === "dxf"
+                ));
+            }
             if (!active) return;
             const distinct = Array.from(new Map(collected.map((f) => [f.id, f])).values());
             setFiles(distinct);
@@ -198,10 +211,10 @@ export default function AsBuiltPage() {
                         <section className="space-y-4 rounded-xl border border-white/10 p-5">
                             <h2 className="font-semibold">Select two saved DXF drawings</h2>
                             <label className="block text-sm">Project
-                                <select aria-label="Comparison project" value={project} onChange={(e)=>{if(e.target.value===project)return;setProject(e.target.value);setFiles([]);setOriginal("");setRevised("");setHistory([]);setSelected(null);}}
+                                <select aria-label="Comparison project" value={project} onChange={(e) => setProject(e.target.value)}
                                     className="mt-2 w-full rounded-lg bg-slate-900 border border-white/20 p-2">
-                                    <option value="">{projects.length?"Choose a project":"No projects"}</option>
-                                    {projects.map((p) => <option key={p.id} value={p.id}>{p.title || p.input_text || "Untitled project"}</option>)}
+                                    {projects.length === 0 && <option value="">No projects found</option>}
+                                    {projects.map((p) => <option key={p.id} value={p.id}>{p.input_text || p.id}</option>)}
                                 </select>
                             </label>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
