@@ -68,3 +68,16 @@ def test_ifc_openings_require_explicit_compatible_vertical_measurements(options)
     spec["rooms"][0]["openings"]=[{"kind":"door","side":"south","offset_m":1,"clear_width_m":.9},
         {"kind":"window","side":"north","offset_m":2,"clear_width_m":1.2}]
     with pytest.raises(ValueError):build_space_ifc(spec,2.8,options)
+
+
+def test_chat_arrangement_and_source_revision():
+    from app.services.layout_brief_service import parse_arrangement_brief,revise_layout
+    report=parse_arrangement_brief("layout Test envelope width 10 m length 5 m gap 1 m rotation no; room A width 5 m length 4 m wall 200 mm; room B width 4 m length 4 m wall 200 mm")
+    spec=report["geometry"]["spec"]
+    assert spec["rooms"][1]["x_m"]==6
+    updated=revise_layout(spec,"move room 2 to x 5 m y 0 m")
+    assert updated["rooms"][1]["x_m"]==5 and spec["rooms"][1]["x_m"]==6
+    with pytest.raises(ValueError):
+        revise_layout(spec,"move room 2 to x 4 m y 0 m")
+    with pytest.raises(ValueError):
+        parse_arrangement_brief("layout Test envelope width 10 m length 5 m gap 1 m rotation no; room A width 5 m length 4 m wall 200 mm; door south at 1 m width 900 mm")
