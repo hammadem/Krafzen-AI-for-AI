@@ -13,6 +13,15 @@ GIT="Hongcheng-Gao/EngiWorld"
 GREV="e10788b0d6e90adb3e4aa9d26cca1989df77b4a6"
 RAW=f"https://raw.githubusercontent.com/{GIT}/{GREV}/"
 CAP=120*1024*1024
+STEP_BLOBS=["a076b2f0fb7a009a93749455123b75f6725a5b8d","5b7e6c5b3083bd79344b2e1cd01e467d50194693","e56489df9ef5171baa71a95e962997a899cd8e8e","354a46c6e98f1d0405919733c32179e11c7954de","d7a4757b0121f2f373844defc4d735ea6dee7d5b","6fef435e0e0ee93a44a4f083e159f830c60c76dc","230d679d1ccb5eb797e65edb03c41d0150e9b630","daa8db10bae9753a8c727db3fd745641d73da9ce","f435c7663c741eddb64d4b1d686b47ddf2110355","67c7cdbee022cfb46ddf472349fe71ea4da7f7a9"]
+METRIC_BLOBS=["d52215d46b55c8100f85f4d648d0c2df37fc1535","91eec6f74aa66d1ab82cc424fc9954eea942b97a","07002568b40a52df7dd882170af87313f9d163b4","e504287e9e3b3f4ce724d783741a8012b09aeace","39c0a59536b3b31ef707e5fcfd4d8a92e224d8cc","75bb98e9c192f23d0dfefd563212db3561faa922","c94d16d432214d87fdbccc86dccaff1d4f12bfdf","51d5dbc2a41b734d3b9c5df3b3de91eaa8002f9e","a80401f8fcd3e72fa1b5c458376d202d03f28e7e","045d48406ceafac43ea211e269d5f87a146a426a"]
+def git_verified(path,cap,digest):
+    data=raw(path,cap)
+    # Git object identity from the pinned source tree, including small files
+    # not present in the large-asset manifest.
+    if hashlib.sha1(("blob "+str(len(data))+"\0").encode()+data).hexdigest()!=digest:raise ValueError("Pinned Git blob mismatch")
+    return data
+
 def raw(path,cap):
     r=requests.get(RAW+path,timeout=(20,60));r.raise_for_status()
     if len(r.content)>cap:raise ValueError("Source byte cap")
@@ -63,8 +72,8 @@ def main():
         root=f"vision-guided-modeling/cli/freecad/task-{n:02d}"
         paths=[root+"/ground_truth/result.step",root+"/ground_truth/metrics.json"]
         try:
-            step=read_asset(by[paths[0]],rev)
-            meta=raw("task/"+paths[1],512*1024)
+            step=git_verified("task/"+paths[0],512*1024,STEP_BLOBS[n-1])
+            meta=git_verified("task/"+paths[1],512*1024,METRIC_BLOBS[n-1])
             gold=json.loads(meta)
             if gold["units"]!="mm" or len(gold["bbox_span"])!=3:raise ValueError("Unexpected gold units")
             tmp=out/"reference"/f"task-{n:02d}";tmp.mkdir(parents=True,exist_ok=True)
