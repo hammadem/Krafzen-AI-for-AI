@@ -326,7 +326,7 @@ async def screen_project_ifc_spatial_overlap(
         ) from exc
     if not persisted or not persisted.data:
         raise HTTPException(status_code=503, detail="BIM screening was not persisted")
-    return persisted.data[0]
+    return await saved_with_activity(user,persisted.data[0],action="bim.coordination_created",entity_type="bim_coordination",metadata={"primary_file_id":a_id,"secondary_file_id":b_id,"method":result.get("method")})
 
 
 @router.get("/projects/{project_id}/spatial-screens")
