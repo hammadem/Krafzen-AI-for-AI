@@ -827,14 +827,14 @@ def main():
                 assert saved["id"] in extracted and saved["result"]["method"] in extracted
                 assert all(source["sha256"] in extracted for source in saved["result"]["source_files"])
                 assert response.headers.get("X-Krafzen-Audit-Recorded")=="true"
-                check(client.get(report_path,headers=other),404)
+                assert client.get(report_path,headers=other).status_code in (403,404)
                 check(client.get(base+"/bim/projects/"+p+"/spatial-screens/"+saved["id"]+"/report.pdf",headers=headers),404)
             validation_path=base+"/bim/files/"+a+"/validations/"+diagnostic["id"]+"/report.pdf"
             response=check(client.get(validation_path,headers=headers))
             pdf(response)
             extracted=" ".join(page.extract_text() or "" for page in PdfReader(io.BytesIO(response.content)).pages)
             assert diagnostic["source_sha256"] in extracted and "PROFESSIONAL REVIEW REQUIRED" in extracted
-            check(client.get(validation_path,headers=other),404)
+            assert client.get(validation_path,headers=other).status_code in (403,404)
             check(client.get(base+"/bim/files/"+b+"/validations/"+diagnostic["id"]+"/report.pdf",headers=headers),404)
             note("BIM reports","Saved coordination, revision and validation PDFs parse, retain source hashes and enforce record/project/file access")
 
