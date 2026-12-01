@@ -195,7 +195,8 @@ def main():
             if "baseline_test" not in finished_eval:
                 with model.disable_adapter():finished_eval["baseline_test"]=evaluate(rows["test"])
         finally:
-            restore(last);save_checkpoint();restore(best)
+            restore(last);save_checkpoint()
+        restore(best)
         model.save_pretrained(a.output_dir/"adapter",safe_serialization=True)
         report={"dataset":DATA,"data_revision":d_rev,"data_license":"CC BY 4.0","model":MODEL,"model_revision":m_rev,"model_license":"Apache 2.0",
                 "train":len(rows["train"]),"dev":len(rows["validation"]),"test":len(rows["test"]),"optimizer_steps":steps,"manifest_sha256":manifest_hash,
