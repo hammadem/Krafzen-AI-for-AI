@@ -711,6 +711,21 @@ async def query_chat_project_file(request:ProjectFileQuestion,user_data:dict=Dep
     if project.get("workspace_id"):
         raise HTTPException(status_code=503,detail="Organization file queries require verified regional processing")
     try:
+        if request.question.strip().lower().startswith("/calc "):
+            from app.services.engineering_calculations import calculate_command
+            try:
+                answer,calc_digest,calculation=calculate_command(request.question)
+            except ValueError as exc:
+                raise HTTPException(status_code=422,detail=str(exc)) from exc
+            user_message=await chat_history_service.add_message(session_id,"user",request.question)
+            if not user_message.get("id"):
+                raise RuntimeError("Calculation inputs were not saved")
+            assistant=await chat_history_service.add_message(session_id,"assistant",answer)
+            if not assistant.get("id"):
+                raise RuntimeError("Calculation results were not saved")
+            return {"session_id":session_id,"message_id":assistant["id"],"original_prompt":request.question,
+                    "ollama_response":"","validated_response":answer,"image_url":"",
+                    "mode":"local_engineering_calculation","calculation_sha256":calc_digest,"calculation":calculation}
         if request.question.strip().lower().startswith("/ifc "):
             from app.services.chat_native_cad import create_ifc_from_chat
             answer,file_id,digest=await create_ifc_from_chat(request.question,session_id,pid,user_data,request.previous_image_url)
