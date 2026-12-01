@@ -691,6 +691,7 @@ async def answer_reference_question(request: ReferenceRequest, user_data: dict =
 class ProjectFileQuestion(BaseModel):
     session_id: UUID
     question: str = Field(min_length=1,max_length=1000)
+    previous_image_url: str | None = None
 
 
 @router.post("/chat/project-file-query")
@@ -710,7 +711,11 @@ async def query_chat_project_file(request:ProjectFileQuestion,user_data:dict=Dep
     if project.get("workspace_id"):
         raise HTTPException(status_code=503,detail="Organization file queries require verified regional processing")
     try:
-        answer,file_id,digest=await answer_file_question(request.question,pid,user_data)
+        if request.question.strip().lower().startswith("/ifc "):
+            from app.services.chat_native_cad import create_ifc_from_chat
+            answer,file_id,digest=await create_ifc_from_chat(request.question,session_id,pid,user_data,request.previous_image_url)
+        else:
+            answer,file_id,digest=await answer_file_question(request.question,pid,user_data)
         user_message=await chat_history_service.add_message(session_id,"user",request.question)
         if not user_message.get("id"):
             raise RuntimeError("Source question was not persisted")
