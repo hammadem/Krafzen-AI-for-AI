@@ -29,6 +29,15 @@ def parse_natural_file_question(question):
     token=r'"(?:[^"\\\r\n]|\\["\\]){1,160}"'
     classes="|".join(sorted(NATURAL_CLASSES,key=len,reverse=True))
     source=r"(?: (?:in|from) (?:this model|the model|the IFC model|("+token+r")))?"
+    m=re.fullmatch(r"(?:list|show) (?:all |the )?(?:storeys|floors)"+source+r"[.?!]?",question,re.I)
+    if m:
+        return "ifc",json.loads(m[1]) if m[1] else None,ModelQuery(mode="storeys")
+    m=re.fullmatch(r"(how many|list|show) (?:all |the )?("+classes+r")(?: are there| are present| are)? (?:on|in) (?:storey|floor) ("+token+r")"+source+r"[.?!]?",question,re.I)
+    if m:
+        return "ifc",json.loads(m[4]) if m[4] else None,ModelQuery(mode="count" if m[1].lower()=="how many" else "elements",entity_class=NATURAL_CLASSES[m[2].lower()],storey_name=json.loads(m[3]))
+    m=re.fullmatch(r"(?:which|list) ("+classes+r") (?:are missing|missing) property ("+token+r") (?:in|from) set ("+token+r")"+source+r"[.?!]?",question,re.I)
+    if m:
+        return "ifc",json.loads(m[4]) if m[4] else None,ModelQuery(mode="missing_property",entity_class=NATURAL_CLASSES[m[1].lower()],property_name=json.loads(m[2]),set_name=json.loads(m[3]))
     m=re.fullmatch(r"how many ("+classes+r")(?: are there| are present| are)?"+source+r"\??",question,re.I)
     if m:
         return "ifc",json.loads(m[2]) if m[2] else None,ModelQuery(mode="count",entity_class=NATURAL_CLASSES[m[1].lower()])
@@ -142,11 +151,18 @@ async def answer_file_question(question,project_id,user,session_id=None,previous
             raise HTTPException(status_code=404,detail="Source file not in project")
         data=response["result"]
         digest=response["source_sha256"]
-        if data["mode"]=="count":
+        if data.get("status")=="not_found_or_ambiguous":
+            summary="The requested element or storey was not found or was ambiguous. No count or property is inferred. Available storeys: "+json.dumps(data.get("storeys",[]),ensure_ascii=False)
+            if data.get("storeys_truncated"):
+                summary+=" (storey list truncated)"
+        elif data["mode"]=="count":
             summary=f'{data.get("match_count")} matching {data["entity_class"]} occurrences in {data["schema"]}.'
+            if data.get("selected_storey"):
+                summary+="\nSelected storey: "+json.dumps(data["selected_storey"],ensure_ascii=False)
+                summary+="\nConflicting storey assignments excluded: "+str(data.get("ambiguous_storey_count",0))
         else:
             # Include bounded structured evidence rather than a model-generated interpretation.
-            keys=("status","match_count","element","elements","properties","totals","missing_count","ambiguous_count","truncated","quantity_name","set_name")
+            keys=("status","match_count","element","elements","properties","totals","missing_count","ambiguous_count","truncated","quantity_name","set_name","storeys","storeys_truncated","selected_storey","ambiguous_storey_count")
             summary=json.dumps({k:data[k] for k in keys if k in data},ensure_ascii=False,indent=2)
             if len(summary)>14000:
                 summary=json.dumps({k:data[k] for k in ("status","match_count","totals","missing_count","ambiguous_count") if k in data},ensure_ascii=False,indent=2)+"\nDetailed rows omitted due to chat response limit; inspect the model in BIM Models."
