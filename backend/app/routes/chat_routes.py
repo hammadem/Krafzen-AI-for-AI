@@ -779,7 +779,7 @@ async def chat_drawing_evidence(message_id: UUID, user_data: dict = Depends(requ
                 "source_sha256":report["source_sha256"],"layers":[{"name":layer["name"],
                 "entity_count":sum(layer["counts"].values()),"shapes":layer["shapes"]} for layer in report["layers"]],
                 "bounds":report["bounds"],"insunits":report["insunits"],"geometry":{
-                  k:meta[k] for k in ("exterior_width_m","exterior_length_m","wall_thickness_m","interior_clear_area_m2","openings")},
+                  k:meta[k] for k in ("exterior_width_m","exterior_length_m","wall_thickness_m","interior_clear_area_m2","openings","room_count","rooms","adjacencies") if k in meta},
                 "limitations":report["limitations"]+" Concept geometry requires professional review."}
     if not qa_generation_allowed(settings) or row.get("content")!=QA_NOTICE:
         return evidence
