@@ -75,13 +75,23 @@ def query_file(path, req):
     model = ifcopenshell.open(path)
     mode = req["mode"]
     entity_class = req.get("entity_class","IfcElement")
-    if entity_class not in CLASSES or mode not in {"count","elements","properties","missing_property","quantity"}:
+    if entity_class not in CLASSES or mode not in {"count","elements","properties","missing_property","quantity","storeys"}:
         raise ValueError("Unsupported query")
     result = {"method":"ifc_source_query_v1","schema":str(model.schema),"mode":mode,
               "entity_class":entity_class,"limits":"Explicit occurrence-level IFC declarations only; floor filter follows declared containment and aggregation; conflicting storeys are excluded and counted. No type inheritance, physical measurements or compliance conclusions."}
     storeys = model.by_type("IfcBuildingStorey")
     result["storeys"] = [brief(e) for e in storeys[:MAX_ROWS]]
     result["storeys_truncated"] = len(storeys)>MAX_ROWS
+    storey_guid = req.get("storey_guid")
+    storey_name = req.get("storey_name")
+    if storey_guid and storey_name is not None:
+        raise ValueError("Conflicting storey selectors")
+    if storey_name is not None and (not isinstance(storey_name,str) or not storey_name.strip() or len(storey_name)>160):
+        raise ValueError("Invalid storey name")
+    if (storey_guid or storey_name is not None) and mode in {"storeys","properties"}:
+        raise ValueError("Unsupported storey filter")
+    if mode == "storeys":
+        return {**result,"status":"answered","match_count":len(storeys),"truncated":len(storeys)>MAX_ROWS}
     if mode == "properties":
         guid = req.get("element_guid")
         products = model.by_type("IfcProduct")
@@ -106,11 +116,11 @@ def query_file(path, req):
     elements = model.by_type(entity_class)
     if len(elements)>MAX_SCAN:
         raise ValueError("Model class exceeds query budget")
-    storey_guid = req.get("storey_guid")
-    if storey_guid:
-        matches = [e for e in storeys if str(e.GlobalId) == storey_guid]
+    if storey_guid or storey_name is not None:
+        matches = [e for e in storeys if (str(e.GlobalId) == storey_guid if storey_guid else same(e.Name,storey_name))]
         if len(matches) != 1:
-            return {**result,"status":"not_found_or_ambiguous","match_count":None}
+            return {**result,"status":"not_found_or_ambiguous","match_count":None,"storey_match_count":len(matches)}
+        result["selected_storey"]=brief(matches[0])
         target = matches[0].id()
         selected = []
         ambiguous = 0
