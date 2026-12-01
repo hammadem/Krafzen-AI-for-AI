@@ -8,11 +8,11 @@ explicitly and log failures for operators.
 from app.services.activity_service import record_audit_event
 from app.utils.logger import logger
 
-async def record_engineering_activity(user,record,*,action,entity_type,file_id=None,metadata=None):
+async def record_engineering_activity(user,record,*,action,entity_type,file_id=None,metadata=None,project_id=None):
     try:
         actor=str(user["user_id"])
         entity_id=str(record["id"])
-        project_id=str(record["project_id"])
+        project_id=str(project_id or record["project_id"])
         if not actor or not entity_id or not project_id:
             raise ValueError("Missing activity identifiers")
         await record_audit_event(action=action,entity_type=entity_type,entity_id=entity_id,
