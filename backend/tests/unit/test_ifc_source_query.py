@@ -58,3 +58,24 @@ def test_ifc_floor_query_excludes_conflicting_declared_storeys(tmp_path):
     result = query_file(str(path), {"mode": "count", "entity_class": "IfcWall", "storey_guid": first.GlobalId})
     assert result["match_count"] == 0
     assert result["ambiguous_storey_count"] == 1
+
+
+def test_named_storey_query_requires_unique_declared_match(tmp_path):
+    model=ifcopenshell.file(schema="IFC4")
+    def guid(): return ifcopenshell.guid.new()
+    floor=model.create_entity("IfcBuildingStorey",GlobalId=guid(),Name="Level 1")
+    other=model.create_entity("IfcBuildingStorey",GlobalId=guid(),Name="Level 2")
+    wall=model.create_entity("IfcWall",GlobalId=guid())
+    model.create_entity("IfcRelContainedInSpatialStructure",GlobalId=guid(),RelatedElements=[wall],RelatingStructure=floor)
+    path=tmp_path/"named.ifc";model.write(str(path))
+    def run(**req):return query_file(str(path),{"entity_class":"IfcWall",**req})
+    result=run(mode="count",storey_name="level 1")
+    assert result["match_count"]==1 and result["selected_storey"]["guid"]==floor.GlobalId
+    assert run(mode="count",storey_name="Level 2")["match_count"]==0
+    assert run(mode="count",storey_name="missing")["match_count"] is None
+    assert run(mode="storeys")["match_count"]==2
+    model.create_entity("IfcBuildingStorey",GlobalId=guid(),Name="LEVEL 1")
+    model.write(str(path))
+    ambiguous=run(mode="count",storey_name="Level 1")
+    assert ambiguous["status"]=="not_found_or_ambiguous" and ambiguous["match_count"] is None
+    assert ambiguous["storey_match_count"]==2
