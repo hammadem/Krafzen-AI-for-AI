@@ -502,6 +502,16 @@ def main():
         assert doc.header["$INSUNITS"] == 6
         assert len(doc.modelspace().query("DIMENSION")) >= 2
         note("A","Downloaded private DXF parses with real dimension entities and metre units")
+        question={"session_id":linked["id"],"question":'/drawing inspect '+json.dumps(file["name"])}
+        source_answer=check(client.post(base+"/chat/project-file-query",headers=headers,json=question)).json()
+        assert source_answer["file_id"]==fid and source_answer["mode"]=="local_project_file_query"
+        assert source_answer["source_sha256"]==__import__("hashlib").sha256(downloaded.content).hexdigest()
+        assert '"dimension_count": 2' in source_answer["validated_response"]
+        assert any(m["id"]==source_answer["message_id"] for m in check(client.get(base+"/chat/history/"+linked["id"],headers=headers)).json()["messages"])
+        check(client.post(base+"/chat/project-file-query",headers=other,json=question),404)
+        check(client.post(base+"/chat/project-file-query",headers=headers,json={**question,"question":'/drawing inspect "missing.dxf"'}),404)
+        note("Source CAD chat","Named actual DXF inspection returns source hash, dimension evidence and persistent response; tenant denial")
+
         # Brand-new project must support native drawing without pre-created jobs.
         fresh=check(client.post(base+"/projects/",headers=headers,json={"input_text":"Project-first QA"}),201).json()["id"]
         assert check(client.get(base+"/jobs/",headers=headers,params={"project_id":fresh})).json()==[]
@@ -710,6 +720,15 @@ def main():
             assert check(client.post(query_path,headers=headers,json={"mode":"properties","element_guid":elements[0]["guid"]})).json()["result"]["element"]["guid"] == elements[0]["guid"]
             assert client.post(query_path,headers=other,json={"mode":"count"}).status_code in (403,404)
             note("C","Source-bound IFC count, element inventory and property lookup; cross-account access denied")
+            bim_session=check(client.post(base+"/chat/session",headers=headers,json={"project_id":bp})).json()
+            model_question={"session_id":bim_session["id"],"question":'/model count IfcWall in "a.ifc"'}
+            model_answer=check(client.post(base+"/chat/project-file-query",headers=headers,json=model_question)).json()
+            assert model_answer["file_id"]==a and model_answer["source_sha256"]==answer["source_sha256"]
+            assert "1 matching IfcWall" in model_answer["validated_response"]
+            check(client.post(base+"/chat/project-file-query",headers=other,json=model_question),404)
+            check(client.post(base+"/chat/project-file-query",headers=headers,json={**model_question,"session_id":linked["id"]}),404)
+            note("Source BIM chat","Named saved IFC query counts actual walls, persists source hash and prevents cross-project access")
+
             mesh=check(client.get(base+"/bim/files/"+a+"/mesh",headers=headers)).json()
             assert mesh["mesh"]["elements"]
             note("C","Actual source-derived 3D geometry")
