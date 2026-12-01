@@ -312,6 +312,8 @@ export default function WorkspaceLayout() {
   const nativeEvidence=currentEvidence?.mode==="native_measured"?currentEvidence:null;
   const measured=nativeEvidence?.geometry;
   const nativeBounds=nativeEvidence?.bounds;
+  const [selectedEntityHandle,setSelectedEntityHandle]=useState("");
+  useEffect(()=>{setSelectedEntityHandle("");},[activeMessage?.id]);
   const isNativePreview=!!nativeBounds&&nativeBounds.length===4&&nativeBounds.every(Number.isFinite)&&nativeBounds[2]>nativeBounds[0]&&nativeBounds[3]>nativeBounds[1];
 
 
@@ -955,7 +957,7 @@ export default function WorkspaceLayout() {
                       isNativePreview&&nativeBounds&&nativeEvidence?(
                         <svg role="img" aria-label="Native measured CAD drawing" className="workspace-drawing-svg" viewBox={`${nativeBounds[0]} ${-nativeBounds[3]} ${nativeBounds[2]-nativeBounds[0]} ${nativeBounds[3]-nativeBounds[1]}`} style={{transform:`scale(${zoom/100})`,background:"#081522"}}>
                           {nativeEvidence.layers.filter(l=>!hiddenCadLayers.includes(l.name)).map(layer=><g key={layer.name} data-cad-layer={layer.name} stroke={layer.name==="DOORS"?"#86efac":layer.name==="WINDOWS"?"#93c5fd":"#67e8f9"} fill="none" strokeWidth={Math.max(nativeBounds[2]-nativeBounds[0],nativeBounds[3]-nativeBounds[1])/350}>
-                            {layer.shapes?.map((shape,i)=>shape.kind==="poly"?(shape.closed?<polygon key={shape.handle||i} points={shape.points.map(p=>p[0]+","+(-p[1])).join(" ")}/>:<polyline key={shape.handle||i} points={shape.points.map(p=>p[0]+","+(-p[1])).join(" ")}/>):shape.kind==="circle"?<circle key={shape.handle||i} cx={shape.center[0]} cy={-shape.center[1]} r={shape.radius}/>:<text key={shape.handle||i} x={shape.point[0]} y={-shape.point[1]} fontSize={shape.height} transform={`rotate(${-shape.rotation} ${shape.point[0]} ${-shape.point[1]})`} stroke="none" fill="#cbd5e1">{shape.text}</text>)}
+                            {layer.shapes?.map((shape,i)=><g key={shape.handle||i} data-entity-handle={shape.handle} onClick={()=>setSelectedEntityHandle(shape.handle||"")} stroke={selectedEntityHandle&&selectedEntityHandle===shape.handle?"#fbbf24":undefined} style={{cursor:shape.handle?"crosshair":undefined}}>{shape.kind==="poly"?(shape.closed?<polygon key={shape.handle||i} points={shape.points.map(p=>p[0]+","+(-p[1])).join(" ")}/>:<polyline key={shape.handle||i} points={shape.points.map(p=>p[0]+","+(-p[1])).join(" ")}/>):shape.kind==="circle"?<circle key={shape.handle||i} cx={shape.center[0]} cy={-shape.center[1]} r={shape.radius}/>:<text key={shape.handle||i} x={shape.point[0]} y={-shape.point[1]} fontSize={shape.height} transform={`rotate(${-shape.rotation} ${shape.point[0]} ${-shape.point[1]})`} stroke="none" fill="#cbd5e1">{shape.text}</text>}</g>)}
                           </g>)}
                         </svg>
                       ):<img src={lastImage} alt="Generated raster design preview" className="workspace-drawing-svg" style={{objectFit:'contain',transform:`scale(${zoom/100})`}} />
@@ -1140,7 +1142,7 @@ export default function WorkspaceLayout() {
 
         <div className="workspace-canvas-footer">
           <div className="stats">
-            <span>Area: <strong>{measured?measured.interior_clear_area_m2.toFixed(2)+' m² clear':lastImage?'Not measured':'--'}</strong></span>
+            <span>Area: <strong>{typeof measured?.interior_clear_area_m2==='number'?measured.interior_clear_area_m2.toFixed(2)+' m² clear':lastImage?'Not measured':'--'}</strong></span>
             <span>Perimeter: <strong>{measured?.exterior_width_m!==undefined&&measured.exterior_length_m!==undefined?(2*(measured.exterior_width_m+measured.exterior_length_m)).toFixed(2)+' m exterior':lastImage?'Not measured':'--'}</strong></span>
             <span>Walls: <strong>{measured?.wall_thickness_m!==undefined?measured.wall_thickness_m.toFixed(3)+' m thick':lastImage?'Not verified':'--'}</strong></span>
             <span>Openings: <strong>{measured?.openings?measured.openings.length+' specified':lastImage?'Not verified':'--'}</strong></span>
@@ -1185,6 +1187,7 @@ export default function WorkspaceLayout() {
               <Link className="underline" href="/workspace/projects">Manage projects</Link>
               <p className="text-xs text-gray-400">Measured CAD in this workspace: <code>room Kitchen width 12 ft length 10 ft wall 200 mm; door south at 1 m width 900 mm</code>. Select the saved drawing and type <code>/edit set width to 6 m</code> to save a revision.</p>
               <p className="text-xs text-gray-400">Ask about a file already saved in this project: <code>/drawing inspect "plan.dxf"</code> or <code>/model count IfcWall in "model.ifc"</code>. Use the exact filename; answers cite the stored source and its revision.</p>
+              <p className="text-xs text-gray-400">Open an existing imported DXF: <code>/open "plan.dxf"</code>. Add a note: <code>/entity text "Review required" at 1 1 height 0.2 drawing units layer "NOTES"</code>. The original file stays unchanged.</p>
               <p className="text-xs text-gray-400">Multi-room CAD: <code>layout Office; room A at x 0 m y 0 m width 5 m length 4 m wall 200 mm; room B at x 5 m y 0 m width 4 m length 4 m wall 200 mm</code>. Select the layout and enter <code>/ifc height 2.8 m</code> to save an IFC model in BIM Models.</p>
               <div className="workspace-param-label">Raster conversion format</div>
               <div className="workspace-seg" role="group" aria-label="Raster conversion format">
@@ -1203,6 +1206,12 @@ export default function WorkspaceLayout() {
               {evidenceError&&<p role="alert" className="text-red-300">{evidenceError}</p>}
               {currentEvidence?.layers.length ? <>
                 <p className="text-xs text-amber-300">{currentEvidence.limitations}</p>
+                {nativeEvidence&&<div className="space-y-1 text-xs">
+                  <p>Drawing units (INSUNITS): {nativeEvidence.insunits??"unspecified"}. Click an entity on the canvas to select its handle.</p>
+                  <label>Selected entity <select className="w-full bg-slate-900 rounded p-1" aria-label="Selected CAD entity" value={selectedEntityHandle} onChange={e=>setSelectedEntityHandle(e.target.value)}><option value="">Choose entity</option>{nativeEvidence.layers.flatMap(l=>(l.shapes||[]).filter(shape=>shape.handle).map(shape=><option key={shape.handle} value={shape.handle}>{shape.handle} · {l.name} · {shape.kind}</option>))}</select></label>
+                  {selectedEntityHandle&&<p>Handle {selectedEntityHandle}. In the existing prompt use <code>/entity copy {selectedEntityHandle} by 1 0 drawing units</code> or <code>/entity delete {selectedEntityHandle}</code> to save a new revision.</p>}
+                </div>}
+
                 <div className="space-y-1" aria-label="Actual export layer inventory">{currentEvidence.layers.map(layer=><div key={layer.name} className="flex justify-between gap-2 text-xs"><label className="flex gap-1 items-center">{nativeEvidence&&<input type="checkbox" aria-label={layer.name} checked={!hiddenCadLayers.includes(layer.name)} onChange={e=>{const checked=e.currentTarget.checked;setHiddenCadLayers(old=>checked?old.filter(n=>n!==layer.name):[...old,layer.name]);}}/>}{layer.name}</label><span>{layer.entity_count} entities</span></div>)}</div>
               </>:<p>{currentEvidence?.limitations||"Generated images contain pixels, not an independently verified CAD layer inventory. Inspect actual imported or measured CAD geometry."}</p>}
               <Link href="/workspace/reviews" className="underline">Review source drawings</Link>
