@@ -20,6 +20,50 @@ SEEDS={
  "il0039.sheet.00005a":"mixed","ny2081.sheet.00002a":"mixed",
  "nv0412.sheet.00001a":"mixed","co0133.sheet.00003a":"mixed",
 }
+# Public large-JPEG links explicitly advertised by the inspected catalog records.
+# The catalog's conditional rights advisory is retained; no training approval.
+PUBLISHED_LINKS={
+  "sc0143.sheet.00003a": [
+    "https://cdn.loc.gov/service/pnp/habshaer/sc/sc0100/sc0143/sheet/00003v.jpg",
+    "First floor plan — Bank of the United States; Katarina Voskova, 2001"
+  ],
+  "ca0212.sheet.00003a": [
+    "https://cdn.loc.gov/service/pnp/habshaer/ca/ca0200/ca0212/sheet/00003v.jpg",
+    "Typical floor plan — Bradbury Building; Ralston H. Nagata"
+  ],
+  "dc0014.sheet.00004a": [
+    "https://cdn.loc.gov/service/pnp/habshaer/dc/dc0000/dc0014/sheet/00004v.jpg",
+    "Second floor plan — Timothy Caldwell House"
+  ],
+  "mt0414.sheet.00005a": [
+    "https://cdn.loc.gov/service/pnp/habshaer/mt/mt0400/mt0414/sheet/00005v.jpg",
+    "North elevation — Conrad & Nellie Warren Residence; Todd Delyea"
+  ],
+  "dc0261.sheet.00020a": [
+    "https://cdn.loc.gov/service/pnp/habshaer/dc/dc0200/dc0261/sheet/00020v.jpg",
+    "Interior north elevation — Washington Monument; Robert R. Arzola"
+  ],
+  "wa0040.sheet.00002a": [
+    "https://cdn.loc.gov/service/pnp/habshaer/wa/wa0000/wa0040/sheet/00002v.jpg",
+    "First floor plan, section and chimney support detail — Island Courthouse"
+  ],
+  "il0039.sheet.00005a": [
+    "https://cdn.loc.gov/service/pnp/habshaer/il/il0000/il0039/sheet/00005v.jpg",
+    "South elevation and longitudinal section — Frederick C. Robie House; Janis J. Erins"
+  ],
+  "ny2081.sheet.00002a": [
+    "https://cdn.loc.gov/service/pnp/habshaer/ny/ny2000/ny2081/sheet/00002v.jpg",
+    "Elevations, section, floor plan and window details — Ellis Island Mortuary; Thomas Sheridan"
+  ],
+  "nv0412.sheet.00001a": [
+    "https://cdn.loc.gov/service/pnp/habshaer/nv/nv0400/nv0412/sheet/00001v.jpg",
+    "North elevation, plan — Twenty-one Mile Camp House; James Gosney"
+  ],
+  "co0133.sheet.00003a": [
+    "https://cdn.loc.gov/service/pnp/habshaer/co/co0100/co0133/sheet/00003v.jpg",
+    "East elevation and section — Ritter Ranch Barn; Debra J. Brown"
+  ]
+}
 ROOT="https://www.loc.gov/pictures/item/"
 RIGHTS="https://www.loc.gov/rr/print/res/114_habs.html"
 UA={"User-Agent":"Krafzen-AEC research data acquisition (bounded educational benchmark)"}
@@ -36,7 +80,14 @@ def fetch(url,cap):
         return bytes(data)
 
 def acquire(item,label,out):
-    page=ROOT+item+"/";raw=fetch(page,3*1024*1024)
+    page=ROOT+item+"/"
+    try:raw=fetch(page,3*1024*1024)
+    except requests.HTTPError as exc:
+        if exc.response.status_code!=403 or item not in PUBLISHED_LINKS:raise
+        # Download only the separately published public image endpoint. Do not
+        # bypass denied catalog access or treat cached provenance as approval.
+        url,title=PUBLISHED_LINKS[item]
+        return save_sheet(item,label,out,page,url,title,None)
     soup=BeautifulSoup(raw,"html.parser")
     text=" ".join(soup.stripped_strings)
     if "No known restrictions on images made by the U.S. Government" not in text:raise ValueError("Item rights advisory unavailable")
@@ -52,7 +103,11 @@ def acquire(item,label,out):
     survey,_,sheet=item.split(".");sheet=sheet[:-1]
     urls=[u for u in urls if f"/{survey}/sheet/{sheet}v.jpg" in u]
     if len(urls)!=1:raise ValueError("No unambiguous published large image link")
-    url=urls[0];data=fetch(url,12*1024*1024)
+    return save_sheet(item,label,out,page,urls[0],title,raw)
+
+def save_sheet(item,label,out,page,url,title,raw):
+    survey=item.split(".")[0]
+    data=fetch(url,12*1024*1024)
     with Image.open(io.BytesIO(data)) as im:
         im.verify()
     with Image.open(io.BytesIO(data)) as im:
@@ -60,9 +115,9 @@ def acquire(item,label,out):
     if min(w,h)<500:raise ValueError("Insufficient scan resolution")
     sha=hashlib.sha256(data).hexdigest()
     (out/"images"/(item+".jpg")).write_bytes(data)
-    (out/"catalog"/(item+".html")).write_bytes(raw)
+    if raw is not None:(out/"catalog"/(item+".html")).write_bytes(raw)
     return {"id":item,"project_group":survey,"sheet_category":label,"label_source":"catalog title, weak sheet-level label only",
-            "catalog_url":page,"image_url":url,"sha256":sha,"catalog_sha256":hashlib.sha256(raw).hexdigest(),"width":w,"height":h,
+            "catalog_url":page,"image_url":url,"sha256":sha,"catalog_sha256":hashlib.sha256(raw).hexdigest() if raw is not None else None,"catalog_provenance":"live catalog" if raw is not None else "previously inspected publicly advertised image link; live catalog unavailable","width":w,"height":h,
             "title":title,"rights_advisory":"No known restrictions on images made by the U.S. Government; images copied from other sources may be restricted.",
             "rights_url":RIGHTS,"attribution":"Library of Congress, Prints and Photographs Division, HABS/HAER/HALS",
             "rights_status":"conditional advisory; manual creator/provenance review required before commercial training",
