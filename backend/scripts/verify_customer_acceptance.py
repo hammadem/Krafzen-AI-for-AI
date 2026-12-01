@@ -422,6 +422,7 @@ def main():
             "project_id":p,"title":"QA observation","description":"Recorded site observation",
             "discipline":"architecture","severity":"medium"}),201).json()
         inspection_id = inspection["id"]
+        assert inspection["audit_recorded"] is True
         notes_path = base+"/field/inspections/"+inspection_id+"/notes"
         note_data = check(client.post(notes_path,headers=headers,json={"kind":"corrective_action","body":"Recheck measured clearance","due_date":"2027-01-15"}),201).json()
         check(client.post(notes_path,headers=headers,json={"kind":"comment","body":"Awaiting site confirmation"}),201)
@@ -628,6 +629,14 @@ def main():
         assert any(x["id"]==red for x in check(client.get(base+"/reviews/files/"+fid+"/redlines",headers=headers)).json())
         check(client.patch(base+"/reviews/redlines/"+red,headers=headers,json={"status":"resolved"}))
         note("A","Saved redline, reopened and resolved")
+        engineering_events=check(client.get(base+"/dashboard/activity",headers=headers,params={"project_id":p,"limit":100})).json()["events"]
+        assert any(e["action"]=="redline.created" and e["entity_id"]==red and e["actor_user_id"]==uid for e in engineering_events)
+        assert any(e["action"]=="redline.status_changed" and e["entity_id"]==red and e["metadata"]["previous_status"]=="open" and e["metadata"]["updated_status"]=="resolved" for e in engineering_events)
+        assert any(e["action"]=="field.status_changed" and e["entity_id"]==inspection_id and e["metadata"]["updated_status"]=="verified" for e in engineering_events)
+        assert any(e["action"]=="field.note_created" and e["entity_id"]==note_data["id"] for e in engineering_events)
+        assert any(e["action"]=="report.field_generated" for e in engineering_events)
+        note("Activity","Real redline and field status transitions and generated report persisted in project timeline")
+
         assessment=check(client.post(base+"/compliance/ada-measurements",headers=headers,json={
             "project_id":p,"source_file_id":fid,
             "jurisdiction":{"state":"Test State","municipality":"Test City",
@@ -665,6 +674,11 @@ def main():
         extracted=" ".join(page.extract_text() or "" for page in PdfReader(io.BytesIO(report.content)).pages)
         assert "QA-REVIEW-001" in extracted and "QA reviewer" in extracted
         note("Compliance","Real catalog, pass/fail/unknown, duplicate rejection, owner isolation, atomic review declaration, retained rules and report PDF")
+        assert multi["audit_recorded"] and reviewed["audit_recorded"]
+        assert report.headers.get("X-Krafzen-Audit-Recorded")=="true"
+        events=check(client.get(base+"/dashboard/activity",headers=headers,params={"project_id":p,"limit":100})).json()["events"]
+        assert any(e["action"]=="compliance.review_recorded" and e["entity_id"]==multi["id"] for e in events)
+
         # Additional compliance routes become available after their separate PR is merged.
         paths=client.get("/openapi.json").json()["paths"]
         if base+"/compliance/assessments/{assessment_id}/report.pdf" in paths:
@@ -748,6 +762,11 @@ def main():
             assert any(x["id"]==result["id"] for x in check(client.get(base+"/asbuilt/projects/"+p+"/comparisons",headers=headers)).json())
             pdf(client.get(base+"/asbuilt/comparisons/"+result["id"]+"/report.pdf",headers=headers))
             note("A/D","Aligned comparison, expected geometry difference, saved history and parsed PDF")
+            assert result["audit_recorded"]
+            events=check(client.get(base+"/dashboard/activity",headers=headers,params={"project_id":p,"limit":100})).json()["events"]
+            assert any(e["action"]=="asbuilt.comparison_created" and e["entity_id"]==result["id"] for e in events)
+            assert any(e["action"]=="report.asbuilt_generated" and e["entity_id"]==result["id"] for e in events)
+
             bp,bj=project("BIM QA fixture")
             with tempfile.TemporaryDirectory() as tmp:
                 first,_=create_real_solid(Path(tmp)/"a.ifc")
@@ -795,6 +814,13 @@ def main():
             assert revision["result"]["method"]=="ifc_guid_mesh_revision_v1"
             assert revision["result"]["revision"]["counts"]=={"added_to_mesh":1,"removed_from_mesh":1}
             note("C","Actual bounded IFC revision comparison and saved evidence")
+            assert clash["audit_recorded"] and diagnostic["audit_recorded"] and revision["audit_recorded"]
+            events=check(client.get(base+"/dashboard/activity",headers=headers,params={"project_id":bp,"limit":100})).json()["events"]
+            assert any(e["action"]=="bim.validation_created" and e["entity_id"]==diagnostic["id"] for e in events)
+            assert any(e["action"]=="bim.coordination_created" and e["entity_id"]==clash["id"] for e in events)
+            assert check(client.get(base+"/dashboard/activity",headers=other,params={"project_id":bp})).json()["events"]==[]
+            note("Activity","Actual compliance, as-built and BIM engineering events saved and owner isolated")
+
         else:
             # A real scanner failure is evidence of a blocker, not permission to bypass it.
             response=client.post(base+"/files/import-dxf",headers=headers,data={"job_id":j},
