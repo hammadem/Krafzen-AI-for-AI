@@ -715,6 +715,19 @@ def main():
             assert check(client.post(base+"/chat/design-file",headers=headers,json=payload)).content==editing_raw
             check(client.get(base+"/chat/message/"+opened["message_id"]+"/drawing-evidence",headers=other),404)
             note("Imported CAD chat","Actual scanned DXF opens in original canvas, exact original export, native text annotation persisted separately, units and access retained")
+            rectangle=check(client.post(base+"/chat/generate",headers=headers,json={"session_id":linked["id"],"message":'/entity rectangle from 0 0 to 4 3 drawing units layer "GEOMETRY"',"previous_image_url":annotated["image_url"]})).json()
+            offset=check(client.post(base+"/chat/generate",headers=headers,json={"session_id":linked["id"],"message":f'/entity offset line {editing_line.dxf.handle} by 0.5 drawing units',"previous_image_url":rectangle["image_url"]})).json()
+            offset_evidence=check(client.get(base+"/chat/message/"+offset["message_id"]+"/drawing-evidence",headers=headers)).json()
+            assert offset_evidence["insunits"]==6 and offset_evidence["geometry"]=={}
+            assert any(l["name"]=="GEOMETRY" and l["counts"]["LWPOLYLINE"]==1 for l in offset_evidence["layers"])
+            revised_bytes=check(client.post(base+"/chat/design-file",headers=headers,json={"image_url":offset["image_url"],"message_id":offset["message_id"],"file_type":"dxf"})).content
+            revised_doc=ezdxf.read(io.StringIO(revised_bytes.decode()))
+            assert len(revised_doc.modelspace().query("LINE"))==2
+            assert any(tuple(e.dxf.start)==(0,0.5,0) and tuple(e.dxf.end)==(3,0.5,0) for e in revised_doc.modelspace().query("LINE"))
+            assert len(revised_doc.modelspace().query("LWPOLYLINE"))==1
+            assert check(client.post(base+"/chat/design-file",headers=headers,json=payload)).content==editing_raw
+            note("Native CAD tools","Real rectangle and parallel line offset persisted as native DXF entities in a new revision; original byte export unchanged")
+
 
             from PIL import Image,ImageDraw,ImageFont
             crop=Image.new("RGB",(1000,400),"white")
