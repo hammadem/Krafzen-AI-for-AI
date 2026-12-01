@@ -2,7 +2,7 @@ name: CAD symbol accuracy experiment
 on:
   pull_request:
     branches: ['fix/**']
-    paths: ['backend/scripts/train_cad_symbol_cnn.py','.github/workflows/cad-symbol-accuracy.yml']
+    paths: ['backend/scripts/train_cad_symbol_cnn_v2.py','.github/workflows/cad-symbol-accuracy.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -18,7 +18,7 @@ jobs:
       - run: |
           pip install --index-url https://download.pytorch.org/whl/cpu torch==2.6.0
           pip install pillow==11.3.0 numpy==2.2.5 scikit-learn==1.6.1 ezdxf==1.4.3 safetensors==0.5.3
-      - run: python backend/scripts/train_cad_symbol_cnn.py --output-dir /tmp/krafzen-symbol-cnn
+      - run: python backend/scripts/train_cad_symbol_cnn_v2.py --output-dir /tmp/krafzen-symbol-cnn
       - uses: actions/upload-artifact@v4
         with:
           name: cad-symbol-cnn-evidence
