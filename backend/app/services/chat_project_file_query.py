@@ -22,13 +22,16 @@ from app.routes.bim_geometry_routes import ModelQuery, query_ifc_source
 from app.services.dxf_preview_service import MAX_ENTITIES
 
 
-NATURAL_CLASSES={"walls":"IfcWall","slabs":"IfcSlab","doors":"IfcDoor","windows":"IfcWindow","rooms":"IfcSpace","spaces":"IfcSpace","columns":"IfcColumn","beams":"IfcBeam","stairs":"IfcStair","roofs":"IfcRoof","elements":"IfcElement","mep elements":"IfcDistributionElement"}
+NATURAL_CLASSES={"walls":"IfcWall","slabs":"IfcSlab","doors":"IfcDoor","windows":"IfcWindow","rooms":"IfcSpace","spaces":"IfcSpace","columns":"IfcColumn","beams":"IfcBeam","stairs":"IfcStair","roofs":"IfcRoof","elements":"IfcElement","mep elements":"IfcDistributionElement","pipes":"IfcPipeSegment","ducts":"IfcDuctSegment","cable carriers":"IfcCableCarrierSegment","terminals":"IfcFlowTerminal","fittings":"IfcFlowFitting"}
 
 
 def parse_natural_file_question(question):
     token=r'"(?:[^"\\\r\n]|\\["\\]){1,160}"'
     classes="|".join(sorted(NATURAL_CLASSES,key=len,reverse=True))
     source=r"(?: (?:in|from) (?:this model|the model|the IFC model|("+token+r")))?"
+    m=re.fullmatch(r"(?:what are (?:the )?dimensions of|show dimensions of|measure) (?:room|space) ("+token+r")"+source+r"[.?!]?",question,re.I)
+    if m:
+        return "ifc",json.loads(m[2]) if m[2] else None,ModelQuery(mode="room_dimensions",entity_class="IfcSpace",element_name=json.loads(m[1]))
     m=re.fullmatch(r"(?:list|show) (?:all |the )?(?:storeys|floors)"+source+r"[.?!]?",question,re.I)
     if m:
         return "ifc",json.loads(m[1]) if m[1] else None,ModelQuery(mode="storeys")
@@ -162,7 +165,7 @@ async def answer_file_question(question,project_id,user,session_id=None,previous
                 summary+="\nConflicting storey assignments excluded: "+str(data.get("ambiguous_storey_count",0))
         else:
             # Include bounded structured evidence rather than a model-generated interpretation.
-            keys=("status","match_count","element","elements","properties","totals","missing_count","ambiguous_count","truncated","quantity_name","set_name","storeys","storeys_truncated","selected_storey","ambiguous_storey_count")
+            keys=("status","match_count","element","elements","properties","totals","missing_count","ambiguous_count","truncated","quantity_name","set_name","storeys","storeys_truncated","selected_storey","ambiguous_storey_count","declared_storeys","declared_quantities","quantities_truncated","local_geometry_extents_m","geometry_status")
             summary=json.dumps({k:data[k] for k in keys if k in data},ensure_ascii=False,indent=2)
             if len(summary)>14000:
                 summary=json.dumps({k:data[k] for k in ("status","match_count","totals","missing_count","ambiguous_count") if k in data},ensure_ascii=False,indent=2)+"\nDetailed rows omitted due to chat response limit; inspect the model in BIM Models."
