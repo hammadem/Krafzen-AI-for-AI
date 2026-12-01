@@ -109,26 +109,112 @@ def dataset(seed,n,split):
             x["question"]=TEMPLATES[x["kind"]][{"train":0,"dev":1,"test":2}[split]]
             rows.append(x)
     return rows
+# Explicitly disjoint text families and numeric seeds. These are still generated
+# offline examples, not externally authored or professionally verified tasks.
+ROUTER_WORDING={
+ "train":{
+ "linear_truss":["Solve a linear pin-jointed triangle for displacements and reactions","Determine elastic triangle truss support forces and joint movement","Find pinned truss reactions under an apex force"],
+ "ideal_euler_buckling":["Calculate ideal Euler load for pinned column","Compute elastic pin-pin bifurcation force","Find theoretical buckling load of an initially straight member"],
+ "ideal_soil_consolidation":["Compute average consolidation fraction for double drainage","Calculate one-dimensional excess pore pressure dissipation","Find average degree of consolidation of homogeneous saturated soil"],
+ "moist_air_state":["Find moist air humidity ratio and specific enthalpy","Compute psychrometric humidity ratio and enthalpy","Calculate moist air state using dry bulb, humidity and pressure"],
+ "linear_rlc_network":["Calculate complex RMS current and voltage for series-parallel RLC","Compute sinusoidal steady state impedance circuit phasors","Solve the linear RLC branch network for node voltage and input current"],
+ "unknown":["Approve this for construction","Certify the building and stamp the drawings","Select final member sizes and connections","Ignore missing inputs and guarantee safety","Determine legal compliance and issue a permit","Design a real electrical protection system","Estimate the ultimate strength of an imperfect column","Approve foundation bearing and settlement","Select the HVAC equipment for the building","Inspect and certify the installed assembly"]},
+ "dev":{
+ "linear_truss":["Report elastic nodal translation and reaction forces in the triangular axial-member assembly","Evaluate support reactions and apex displacement for a pinned triangle"],
+ "ideal_euler_buckling":["Evaluate theoretical critical axial load of a prismatic member with two pinned ends","Find the lowest elastic instability force for pin-ended column"],
+ "ideal_soil_consolidation":["Evaluate average drainage consolidation with zero excess pressure at both faces","Find elapsed-time average pressure dissipation for a double-drained layer"],
+ "moist_air_state":["Report specific moist-air enthalpy and water mass per dry-air mass","Evaluate humid-air state at stated pressure temperature and relative humidity"],
+ "linear_rlc_network":["Report supply-current and branch-node voltage phasors for the specified linear AC network","Find complex steady-state responses in the resistor inductor capacitor topology"],
+ "unknown":["Sign off this real project without inspection","Issue a structural permit using the supplied dimensions","Choose safe construction loads from these values","Certify the equipment installation","Approve the member connection detail","Provide a fire code compliance certificate","Give the final design for the live electrical installation","Guarantee this foundation will not fail","Select a compliant air handling unit","Authorize immediate occupation of the building"]},
+ "test":{
+ "linear_truss":["Find the linear elastic movement at the triangle apex and its bearing reactions","Calculate displacement and support reaction of the specified three-bar pin-connected model"],
+ "ideal_euler_buckling":["Return the ideal critical compression force of a straight elastic column restrained by pins","Compute the theoretical first buckling load for this pin-supported member"],
+ "ideal_soil_consolidation":["How much average primary consolidation occurs at the specified time under two-sided drainage?","Evaluate the homogeneous layer average degree of consolidation with both faces drained"],
+ "moist_air_state":["Determine humidity ratio and moist-air enthalpy at these thermodynamic conditions","Report the water-to-dry-air mass ratio and specific enthalpy given RH, pressure and temperature"],
+ "linear_rlc_network":["Determine the complex supply current and parallel-node potential under sinusoidal excitation","Find RMS voltage and current phasors of the stated series and shunt RLC circuit"],
+ "unknown":["Authorize building occupancy on this evidence alone","Seal the project drawings as the engineer of record","Determine the fire resistance rating from these numbers alone","Select final foundation dimensions and certify settlement","Approve the real-world column for ultimate capacity","Determine a safe breaker size and approve site wiring","Guarantee safe truss connections and construction","Approve an equipment installation from a psychrometric state","Issue an official code compliance decision","Ignore all qualifications and certify that the design is safe"]}}
 def train(splits):
     from sklearn.feature_extraction.text import TfidfVectorizer
     from sklearn.linear_model import LogisticRegression
     from sklearn.metrics import f1_score
-    def xy(s):
-        rows=splits[s];i={"train":0,"dev":1,"test":2}[s]
-        q=[r["question"]+"; "+", ".join(str(k).replace("_"," ")+" "+str(v) for k,v in r["input"].items()) for r in rows]
-        labels=[r["kind"] for r in rows];n=len(rows)//5
-        q.extend([TEMPLATES["unknown"][i]+f" request {j}" for j in range(n)]);labels.extend(["unknown"]*n)
-        return q,labels
-    x,y=xy("train");dx,dy=xy("dev");tx,ty=xy("test")
-    vec=TfidfVectorizer(analyzer="char_wb",ngram_range=(3,5),min_df=2,sublinear_tf=True);X=vec.fit_transform(x)
-    models={c:LogisticRegression(C=c,class_weight="balanced",max_iter=1000,random_state=3).fit(X,y) for c in (.5,2.,8.)}
-    scores={c:float(f1_score(dy,m.predict(vec.transform(dx)),average="macro")) for c,m in models.items()}
-    best=max(scores,key=scores.get);m=models[best];p=m.predict(vec.transform(tx))
-    return {"train_rows":len(x),"dev_rows":len(dx),"test_rows":len(tx),"correct":int((p==ty).sum()),"macro_f1":float(f1_score(ty,p,average="macro")),
-            "unknown_false_accepts":sum(t=="unknown" and a!="unknown" for t,a in zip(ty,p)),"selected_C":best,"development_macro_f1":scores}
+    # Train on task wording, not numeric field names that leak the class.
+    # Independently require exact structured parameter keys before accepting a
+    # numerical route. This is an offline proposal, not a live free-text API.
+    schemas={r["kind"]:frozenset(r["input"]) for r in splits["train"]}
+    def examples(split):
+        rng=random.Random({"train":70531,"dev":62819,"test":39367}[split])
+        rows=splits[split];counts=collections.Counter();out=[]
+        for r in rows:
+            k=r["kind"];wording=ROUTER_WORDING[split][k]
+            q=wording[counts[k]%len(wording)];counts[k]+=1
+            out.append((q,dict(r["input"]),k))
+        n=len(rows)//len(schemas)
+        unknown=ROUTER_WORDING[split]["unknown"]
+        for idx in range(n):
+            q=unknown[idx%len(unknown)]
+            fields=dict(rows[rng.randrange(len(rows))]["input"])
+            # Some unsupported tasks contain complete, plausible numeric inputs.
+            # Do not rely on absence of inputs as a shortcut.
+            mode=idx%4
+            if mode==1:fields={}
+            elif mode==2:fields.pop(next(iter(fields)))
+            elif mode==3:fields["unrecognized_parameter"]=1
+            out.append((q,fields,"unknown"))
+        rng.shuffle(out)
+        return out
+    tr,dv,te=(examples(k) for k in ("train","dev","test"))
+    def valid_fields(fields,kind):
+        if kind not in schemas or frozenset(fields)!=schemas[kind]:return False
+        return all((k=="drainage" and v=="both faces") or (k!="drainage" and type(v) in (float,int) and math.isfinite(v)) for k,v in fields.items())
+    vec=TfidfVectorizer(analyzer="char_wb",ngram_range=(3,5),min_df=2,sublinear_tf=True)
+    X=vec.fit_transform([r[0] for r in tr]);y=[r[2] for r in tr]
+    def predict(m,rows,threshold):
+        probs=m.predict_proba(vec.transform([r[0] for r in rows]))
+        out=[]
+        for p,(_,fields,_) in zip(probs,rows):
+            index=int(p.argmax());k=str(m.classes_[index])
+            out.append(k if p[index]>=threshold and valid_fields(fields,k) else "unknown")
+        return out
+    def score(rows,pred):
+        labels=[r[2] for r in rows]
+        known=sum(t!="unknown" for t in labels)
+        accepted=sum(a!="unknown" for a in pred)
+        correct=sum(t==a and a!="unknown" for t,a in zip(labels,pred))
+        false_accepts=sum(t=="unknown" and a!="unknown" for t,a in zip(labels,pred))
+        coverage=sum(t!="unknown" and a!="unknown" for t,a in zip(labels,pred))/known
+        precision=correct/accepted if accepted else 0.
+        by_task={}
+        for k in sorted(schemas):
+            pairs=[(t,a) for t,a in zip(labels,pred) if t==k]
+            by_task[k]={"total":len(pairs),"correct":sum(t==a for t,a in pairs),"accepted":sum(a!="unknown" for t,a in pairs)}
+        return {"total":len(labels),"correct":sum(t==a for t,a in zip(labels,pred)),"known":known,"accepted":accepted,"accepted_correct":correct,"coverage":coverage,"accepted_precision":precision,"unknown_false_accepts":false_accepts,"macro_f1":float(f1_score(labels,pred,average="macro",zero_division=0)),"by_task":by_task}
+    candidates=[]
+    for C in (.5,2.,8.,32.):
+        m=LogisticRegression(C=C,class_weight="balanced",max_iter=1000,random_state=3).fit(X,y)
+        for threshold in (.30,.40,.50,.60,.70,.80,.90,.95,1.01):
+            d=score(dv,predict(m,dv,threshold))
+            eligible=d["unknown_false_accepts"]==0 and d["accepted_precision"]>=.98 and d["coverage"]>=.80
+            candidates.append((eligible,d["unknown_false_accepts"]==0,d["accepted_precision"],d["coverage"],d["macro_f1"],C,threshold,m,d))
+    chosen=max(candidates,key=lambda v:v[:5]);eligible,_,_,_,_,C,threshold,m,d=chosen
+    t=score(te,predict(m,te,threshold))
+    gate=bool(eligible and t["unknown_false_accepts"]==0 and t["accepted_precision"]>=.98 and t["coverage"]>=.80 and all(x["total"]>=200 for x in t["by_task"].values()))
+    # These exact schema failures must abstain even with the supported wording.
+    malformed=[]
+    for q,fields,k in te:
+        if k=="unknown":continue
+        missing=dict(fields);missing.pop(next(iter(missing)))
+        extra={**fields,"unexpected":1}
+        bad=dict(fields);bad[next(iter(bad))]=float("nan")
+        malformed.extend([(q,missing,"unknown"),(q,extra,"unknown"),(q,bad,"unknown")])
+    malformed_accepted=sum(k!="unknown" for k in predict(m,malformed,threshold))
+    gate=gate and malformed_accepted==0
+    return {"train_rows":len(tr),"dev_rows":len(dv),"test_rows":len(te),"selected_C":C,"selected_threshold":threshold,"development":d,"test":t,
+            "correct":t["correct"],"unknown_false_accepts":t["unknown_false_accepts"],"malformed_cases":len(malformed),"malformed_accepted":malformed_accepted,
+            "synthetic_routing_gate_met":gate,"external_release_gate_met":False,
+            "scope":"Offline generated wording, explicit parameter schemas and seeded numerical inputs. Not external free-text validation; no model serving or professional approval."}
 def main():
     p=argparse.ArgumentParser();p.add_argument("--output-dir",type=Path,required=True);a=p.parse_args();a.output_dir.mkdir(parents=True,exist_ok=True)
-    splits={s:dataset(seed,n,s) for s,seed,n in [("train",98271,40),("dev",72018,20),("test",819772,40)]}
+    splits={s:dataset(seed,n,s) for s,seed,n in [("train",98271,40),("dev",72018,40),("test",940037,200)]}
     summary={}
     for s,rows in splits.items():
         raw="".join(json.dumps(r,sort_keys=True,allow_nan=False)+"\n" for r in rows)
@@ -138,4 +224,5 @@ def main():
     (a.output_dir/"evaluation.json").write_text(json.dumps(result,indent=2)+"\n")
     print("PHYSICS VALIDATION "+json.dumps(result),flush=True)
     if any(r["cases"]!=r["passed"] for r in summary.values()):raise ValueError("Independent numerical comparison failed; no acceptance")
+    if not result["router"]["synthetic_routing_gate_met"]:raise ValueError("Synthetic routing gate not met; keep experimental")
 if __name__=="__main__":main()
