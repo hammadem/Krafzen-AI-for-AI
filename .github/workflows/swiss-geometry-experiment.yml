@@ -2,7 +2,7 @@ name: Swiss Dwellings geometry experiment
 on:
   pull_request:
     branches: ['fix/**']
-    paths: ['backend/scripts/train_swiss_geometry.py', 'backend/scripts/train_swiss_geometry_v2.py', '.github/workflows/swiss-geometry-experiment.yml']
+    paths: ['backend/scripts/train_swiss_geometry.py', 'backend/scripts/train_swiss_geometry_v3.py', '.github/workflows/swiss-geometry-experiment.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -25,5 +25,5 @@ jobs:
         with:
           name: swiss-geometry-training-evidence
           path: /tmp/swiss-geometry/
-          retention-days: 7
+          retention-days: 14
           if-no-files-found: error
