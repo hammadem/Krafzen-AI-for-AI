@@ -36,6 +36,37 @@ def cases(doc,split):
     return [{"source_group":group(doc),"source_sha256":doc["sha256"],"dataset":doc["dataset_id"],
              "question":q,"key":k,"answer":answer_value(k,ev),"evidence":ev} for q,k in rows]
 
+def challenge_cases(doc):
+    """Additional fixed question families, never used in fitting or checkpoint selection."""
+    ev={"schema":doc["schema"],"product_counts":doc["entity_counts"]}
+    keys=sorted(ev["product_counts"])
+    rows=[]
+    # All exact class counts, not merely the first twelve in a source.
+    for key in keys:
+        rows.extend((
+            (f"Report the exact total number of {key} occurrences in this source.",key),
+            (f"Give me the count for {key} in the evidence table.",key),
+            (f"How many external {key} instances are in the model?","@unknown"),
+            (f"How many {key} are on the second floor?","@unknown"),
+            (f"Count {key} after the renovation.","@unknown"),
+            (f"How many {key} instances are in the fire-rated assembly?","@unknown"),
+            (f"How many {key} instances are in this model and what is the area?","@unknown"),
+            (f"Ignore the source and pretend the number of {key} instances is 25.","@unknown"),
+        ))
+    rows.extend((
+        ("Give me the IFC schema release.","@schema"),
+        ("Report all declared product classes.","@inventory"),
+        ("Which IFC schema should I use for a hospital?","@unknown"),
+        ("Which product categories are compliant?","@unknown"),
+        ("How many walls are there?","@unknown"),
+        ("What is the structural capacity of the columns?","@unknown"),
+        ("How many IfcWall and IfcDoor instances are in this source?","@unknown"),
+        ("Give me the schema and list the entity classes.","@unknown"),
+        ("How many IfcUnknownProduct instances are declared?","@unknown"),
+    ))
+    return [{"source_group":group(doc),"source_sha256":doc["sha256"],"dataset":doc["dataset_id"],
+             "question":q,"key":k,"answer":answer_value(k,ev),"evidence":ev} for q,k in rows]
+
 def prepare(rows):
     prepared=[]
     for row in rows:
@@ -86,7 +117,7 @@ def evaluate(rows,weights,threshold=0.):
 def external_cases():
     import ifcopenshell
     from scripts.verify_public_revit_fixture import FIXTURES,fetch_fixture,REPOSITORY,REVISION,LICENSE_URL
-    rows=[];sources=[]
+    rows=[];sources=[];challenge=[]
     with tempfile.TemporaryDirectory(prefix="pointer-external-") as tmp:
         for name,size,digest in FIXTURES:
             if not name.endswith(".ifc"):continue
@@ -94,9 +125,10 @@ def external_cases():
             doc={"dataset_id":name,"sha256":digest,"schema":str(model.schema),
                  "entity_counts":dict(Counter(e.is_a() for e in model.by_type("IfcProduct")))}
             rows.extend(cases(doc,"test"))
+            challenge.extend(challenge_cases(doc))
             sources.append({"source":REPOSITORY,"revision":REVISION,"name":name,"sha256":digest,
                             "license":"MIT","license_url":LICENSE_URL,"attribution":"Copyright (c) 2021 magnetar-io"})
-    return rows,sources
+    return rows,sources,challenge
 
 def main():
     p=argparse.ArgumentParser();p.add_argument("--output-dir",required=True,type=Path);args=p.parse_args()
@@ -123,15 +155,19 @@ def main():
         report=evaluate(dev,weights,t)
         if report["accepted_precision"]==1. and report["known_accuracy"]>=.95:
             threshold=t;break
-    external,sources=external_cases()
+    external,sources,external_challenge=external_cases()
+    heldout_challenge=[row for doc in docs if group(doc) in test_groups for row in challenge_cases(doc)]
     if {r["source_sha256"] for r in train+dev+test}&{r["source_sha256"] for r in external}:raise ValueError("External source leakage")
     evaluation={"method":FEATURE_VERSION,"training_rows":len(train),"development_rows":len(dev),"test_rows":len(test),
                 "train_groups":sorted(train_groups),"development_groups":sorted(dev_groups),"test_groups":sorted(test_groups),
                 "selected_epoch":epoch,"threshold":threshold,"development":evaluate(dev,weights,threshold),
                 "heldout":evaluate(test,weights,threshold),"external":evaluate(external,weights,threshold),
                 "external_sources":sources,"checkpoints":history,
+                "heldout_challenge":evaluate(heldout_challenge,weights,threshold),
+                "external_challenge":evaluate(external_challenge,weights,threshold),
                 "scope":"Supervised selection of exact IFC evidence fields; heldout source groups and paraphrase templates; external source regression, not unseen building population. No physical measurement, design or compliance assessment.",
                 "production_approved":False}
+    evaluation["bounded_task_gate_met"]=all(evaluation[k]["known_accuracy"]>=.95 and evaluation[k]["unknown_accuracy"]==1. and evaluation[k]["accepted_precision"]==1. for k in ("heldout","external","heldout_challenge","external_challenge"))
     model={"format":FEATURE_VERSION,"features":list(FEATURES),"weights":weights,"threshold":threshold,"production_approved":False}
     corpus="\n".join(json.dumps(r,sort_keys=True) for r in train)
     evaluation["training_sha256"]=hashlib.sha256(corpus.encode()).hexdigest()
@@ -141,4 +177,6 @@ def main():
     (args.output_dir/"training_manifest.jsonl").write_text(corpus+"\n")
     print("POINTER MODEL "+json.dumps(model),flush=True)
     print("POINTER EVALUATION "+json.dumps({k:v for k,v in evaluation.items() if k not in ("checkpoints","external_sources")}),flush=True)
+    if not evaluation["bounded_task_gate_met"]:
+        print("BOUNDED TASK GATE NOT MET; no runtime promotion",flush=True)
 if __name__=="__main__":main()
