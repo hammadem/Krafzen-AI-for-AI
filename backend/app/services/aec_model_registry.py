@@ -5,6 +5,7 @@ from pathlib import Path
 
 from app.services.aec_intent_model import load_model
 from app.services.reference_retrieval import reference_register
+from app.services.aec_release_gate import release_readiness
 
 ROOT=Path(__file__).resolve().parents[1]/"data"
 
@@ -65,5 +66,6 @@ def model_registry():
              "artifact_retention_days":swiss["artifact_retention_days"],"source_sha256":swiss["source_archive_sha256"]},
         ],
         "training_rounds":rounds,
+        "release_readiness":release_readiness(),
         "scope":"Evidence of bounded training and reference processing, not professional verification. No customer data enters the public corpus."
     }

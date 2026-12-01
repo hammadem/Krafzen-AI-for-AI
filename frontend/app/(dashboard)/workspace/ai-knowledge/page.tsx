@@ -8,7 +8,8 @@ type Source={name:string;url:string;license:string;commercial_use:string;format:
 type Reference={dataset_id:string;title:string;schema:string;source_url:string;sha256:string;license:string};
 type Score={correct:number;total:number};
 type Round={model:string;workflow_run:string;artifact:string;artifact_retention_days:number;training_rows:number;production_approved:boolean;scope:string;optimizer_steps?:number;selected_step?:number;heldout?:Score;external?:Score;abstention?:Score;synthetic?:Score;synthetic_known?:Score;synthetic_missing?:Score;legacy_abstention?:Score;holdout?:Score;accepted_holdout?:Score;accepted_external?:Score;dxf_transfer?:Score;gate_met?:boolean};
-type Registry={reference_count:number;references:Reference[];datasets:Source[];models:Model[];training_rounds?:Round[];scope:string};
+type Readiness={status:string;professional_verification:string;comprehensive_accuracy_established:boolean;release_scope:string;disciplines:{name:string;state:string;reason:string}[];review_requirements:string[]};
+type Registry={release_readiness?:Readiness;reference_count:number;references:Reference[];datasets:Source[];models:Model[];training_rounds?:Round[];scope:string};
 function select(raw:unknown):Registry{
  const data=raw as Registry;
  if(!data||!Array.isArray(data.models)||!Array.isArray(data.datasets)||!Array.isArray(data.references)||typeof data.reference_count!=="number")throw Error("Invalid model registry");
@@ -23,6 +24,7 @@ export default function AiKnowledge(){
  {isLoading&&<p role="status">Loading model evidence…</p>}
  {isError&&<p role="alert">{error?.message||"Model evidence unavailable"}</p>}
  {data&&!isLoading&&!isError&&<>
+ {data.release_readiness&&<section className="rounded-xl border border-amber-400/30 p-4 space-y-2 text-sm"><h2 className="font-semibold text-amber-200">Comprehensive release verification: {data.release_readiness.status}</h2><p>Professional verification: {data.release_readiness.professional_verification.replaceAll("_"," ")}.</p><p>{data.release_readiness.release_scope}</p>{data.release_readiness.disciplines.map(d=><p key={d.name}>{d.name}: {d.state} — {d.reason}</p>)}<details><summary>Independent professional review requirements</summary>{data.release_readiness.review_requirements.map(q=><p key={q}>{q}</p>)}</details></section>}
  <section className="grid gap-3 md:grid-cols-2">{data.models.map(m=><article key={m.name} className="rounded-xl border border-white/10 p-4 space-y-2">
  <h2 className="font-semibold">{m.name}</h2>
  <p className={m.runtime_available?"text-emerald-300":"text-amber-200"}>{m.runtime_available?"Runtime path available (scope limited)":"Runtime not enabled"}</p>
