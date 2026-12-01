@@ -46,3 +46,16 @@ def test_provider_rejects_ungrounded_measurements(mutation):
     elif mutation=="extra_requirement":text+="; additional height 3 m"
     elif mutation=="negative":text=text.replace("width 5 m","width -5 m")
     with pytest.raises(ValueError):verify_grounded_candidate(text,data)
+
+
+def test_transcribed_spoken_measurements_are_converted():
+    command="Create a 12 by 10 foot kitchen with wall thickness 200 millimeters; add a door on the south wall at 1 meter with a clear width of 900 millimeters."
+    spec,_=parse_explicit_room(command)
+    assert spec["room_name"]=="kitchen"
+    assert spec["exterior_width_m"]==pytest.approx(3.6576)
+    assert spec["exterior_length_m"]==pytest.approx(3.048)
+    assert spec["wall_thickness_m"]==.2 and spec["openings"][0]["clear_width_m"]==.9
+
+def test_missing_spoken_requirements_never_invented():
+    with pytest.raises(ValueError):
+        parse_explicit_room("Create a 12 by 10 foot kitchen with a door on the south wall and a window on the east wall.")
