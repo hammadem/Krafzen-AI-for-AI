@@ -197,6 +197,29 @@ def main():
             check(client.get(measured_path,headers=other),404)
             assert check(client.post(base+"/chat/design-file",headers=headers,json=export_payload)).content==actual
             note("Original CAD chat","Real measured prompt creates native CAD, same canvas source inventory and exact download, source-linked edit, no invented dimensions and original bytes retained")
+            layout_prompt="layout Chat Office; room A at x 0 m y 0 m width 5 m length 4 m wall 200 mm; room B at x 5 m y 0 m width 4 m length 4 m wall 200 mm"
+            layout_chat=check(client.post(base+"/chat/generate",headers=headers,json={"session_id":sid,"message":layout_prompt})).json()
+            assert layout_chat["generation_mode"]=="native_measured"
+            layout_evidence=check(client.get(base+"/chat/message/"+layout_chat["message_id"]+"/drawing-evidence",headers=headers)).json()
+            assert layout_evidence["geometry"]["room_count"]==2 and layout_evidence["geometry"]["interior_clear_area_m2"]==29.52
+            assert "exterior_width_m" not in layout_evidence["geometry"]
+            model_request={"session_id":sid,"question":"/ifc height 2.8 m; walls","previous_image_url":layout_chat["image_url"]}
+            model_answer=check(client.post(base+"/chat/project-file-query",headers=headers,json=model_request)).json()
+            generated_ifc_id=model_answer["file_id"]
+            generated_query=check(client.post(base+"/bim/files/"+generated_ifc_id+"/query",headers=headers,json={"mode":"count","entity_class":"IfcWall"})).json()
+            assert generated_query["result"]["match_count"]==8 and generated_query["source_sha256"]==model_answer["source_sha256"]
+            check(client.post(base+"/chat/project-file-query",headers=other,json=model_request),404)
+            generated_mesh=check(client.get(base+"/bim/files/"+generated_ifc_id+"/mesh",headers=headers)).json()
+            assert len(generated_mesh["mesh"]["elements"])==10
+            layout_revision=check(client.post(base+"/chat/generate",headers=headers,json={"session_id":sid,"message":"/edit move room 2 to x 6 m y 0 m","previous_image_url":layout_chat["image_url"]})).json()
+            updated_layout=check(client.get(base+"/chat/message/"+layout_revision["message_id"]+"/drawing-evidence",headers=headers)).json()
+            assert updated_layout["geometry"]["rooms"][1]["x_m"]==6
+            assert check(client.get(base+"/chat/message/"+layout_chat["message_id"]+"/drawing-evidence",headers=headers)).json()["source_sha256"]==layout_evidence["source_sha256"]
+            packed=check(client.post(base+"/chat/generate",headers=headers,json={"session_id":sid,"message":"/arrange layout Packed envelope width 10 m length 5 m gap 1 m rotation no; room A width 5 m length 4 m wall 200 mm; room B width 4 m length 4 m wall 200 mm"})).json()
+            packed_evidence=check(client.get(base+"/chat/message/"+packed["message_id"]+"/drawing-evidence",headers=headers)).json()
+            assert packed_evidence["geometry"]["rooms"][1]["x_m"]==6
+            note("Original layout and BIM chat","Measured multi-room native drawing, immutable placement revision, bounded arrangement and generated IFC4 model opened by real BIM query and mesh routes")
+
 
         finally:
             settings.QA_SYNTHETIC_GENERATION = original_qa

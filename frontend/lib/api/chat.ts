@@ -49,9 +49,9 @@ export async function sendChatMessage(
     }
 
     const reference = /^\/reference(?:\s|$)/i.test(message.trim());
-    const projectFile=/^\/(?:drawing|model)(?:\s|$)/i.test(message.trim());
+    const projectFile=/^\/(?:drawing|model|ifc)(?:\s|$)/i.test(message.trim());
     if ((reference||projectFile) && !sessionId) throw new Error("Open a saved design session first.");
-    const body: Record<string, unknown> = projectFile?{session_id:sessionId,question:message.trim()}:reference
+    const body: Record<string, unknown> = projectFile?{session_id:sessionId,question:message.trim(),...(previousImageUrl?{previous_image_url:previousImageUrl}:{})}:reference
         ? {session_id:sessionId, question:message.trim().replace(/^\/reference\s*/i,"")}
         : { message, history };
     if (!reference&&!projectFile) {
@@ -359,7 +359,7 @@ export interface ChatDrawingEvidence {
     file_id?:string;
     source_sha256?:string;
     insunits?:number;
-    geometry?:{exterior_width_m:number;exterior_length_m:number;wall_thickness_m:number;interior_clear_area_m2:number;openings:{kind:string;side:string;offset_m:number;clear_width_m:number}[]};
+    geometry?:{exterior_width_m?:number;exterior_length_m?:number;wall_thickness_m?:number;interior_clear_area_m2:number;openings?:{kind:string;side:string;offset_m:number;clear_width_m:number}[];room_count?:number;rooms?:{room_name:string;x_m:number;y_m:number;exterior_width_m:number;exterior_length_m:number;interior_clear_area_m2:number}[]};
     engineering_accuracy_verified: false;
     limitations: string;
 }

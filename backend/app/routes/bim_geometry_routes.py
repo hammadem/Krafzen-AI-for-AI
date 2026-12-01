@@ -88,7 +88,8 @@ async def _read_verified_ifc(file_id: UUID, user: dict):
 
     path = record.get("path")
     job_id = str(record.get("job_id") or "")
-    expected = f"{user['user_id']}/{project_id}/imports/{job_id}/"
+    native = summary.get("generation_method") == "parametric_space_ifc_v1"
+    expected = f"{user['user_id']}/{project_id}/{'generated' if native else 'imports'}/{job_id}/"
     client, bucket, region = storage_service.resolve_target_bucket_and_client(None)
     if (region != "global" or record.get("bucket") != bucket
         or not isinstance(path, str) or not path.startswith(expected)
@@ -108,6 +109,8 @@ async def _read_verified_ifc(file_id: UUID, user: dict):
     if not isinstance(raw, bytes) or len(raw) != size:
         raise HTTPException(status_code=503, detail="Stored IFC size or bytes mismatch")
 
+    if native and (summary.get("source_sha256") != sha256(raw).hexdigest() or summary.get("engineering_accuracy_verified") is not False or summary.get("requires_professional_review") is not True):
+        raise HTTPException(status_code=409, detail="Generated IFC integrity or provenance mismatch")
     return project_id, raw
 
 

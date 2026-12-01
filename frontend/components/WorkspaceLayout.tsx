@@ -1141,9 +1141,9 @@ export default function WorkspaceLayout() {
         <div className="workspace-canvas-footer">
           <div className="stats">
             <span>Area: <strong>{measured?measured.interior_clear_area_m2.toFixed(2)+' m² clear':lastImage?'Not measured':'--'}</strong></span>
-            <span>Perimeter: <strong>{measured?(2*(measured.exterior_width_m+measured.exterior_length_m)).toFixed(2)+' m exterior':lastImage?'Not measured':'--'}</strong></span>
-            <span>Walls: <strong>{measured?measured.wall_thickness_m.toFixed(3)+' m thick':lastImage?'Not verified':'--'}</strong></span>
-            <span>Openings: <strong>{measured?measured.openings.length+' specified':lastImage?'Not verified':'--'}</strong></span>
+            <span>Perimeter: <strong>{measured?.exterior_width_m!==undefined&&measured.exterior_length_m!==undefined?(2*(measured.exterior_width_m+measured.exterior_length_m)).toFixed(2)+' m exterior':lastImage?'Not measured':'--'}</strong></span>
+            <span>Walls: <strong>{measured?.wall_thickness_m!==undefined?measured.wall_thickness_m.toFixed(3)+' m thick':lastImage?'Not verified':'--'}</strong></span>
+            <span>Openings: <strong>{measured?.openings?measured.openings.length+' specified':lastImage?'Not verified':'--'}</strong></span>
           </div>
           <div className="compliance">
             <span className="dot"></span>
@@ -1185,6 +1185,7 @@ export default function WorkspaceLayout() {
               <Link className="underline" href="/workspace/projects">Manage projects</Link>
               <p className="text-xs text-gray-400">Measured CAD in this workspace: <code>room Kitchen width 12 ft length 10 ft wall 200 mm; door south at 1 m width 900 mm</code>. Select the saved drawing and type <code>/edit set width to 6 m</code> to save a revision.</p>
               <p className="text-xs text-gray-400">Ask about a file already saved in this project: <code>/drawing inspect "plan.dxf"</code> or <code>/model count IfcWall in "model.ifc"</code>. Use the exact filename; answers cite the stored source and its revision.</p>
+              <p className="text-xs text-gray-400">Multi-room CAD: <code>layout Office; room A at x 0 m y 0 m width 5 m length 4 m wall 200 mm; room B at x 5 m y 0 m width 4 m length 4 m wall 200 mm</code>. Select the layout and enter <code>/ifc height 2.8 m</code> to save an IFC model in BIM Models.</p>
               <div className="workspace-param-label">Raster conversion format</div>
               <div className="workspace-seg" role="group" aria-label="Raster conversion format">
                 {(['DXF','DWG'] as const).map(format=><button key={format} type="button" className={`workspace-seg-btn ${outputFormat===format?'active':''}`} aria-pressed={outputFormat===format} onClick={()=>setOutputFormat(format)}>{format}</button>)}
