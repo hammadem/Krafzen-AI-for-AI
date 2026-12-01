@@ -184,7 +184,7 @@ def main():
                     expect(page.get_by_label("Export source project",exact=True)).to_be_visible()
                     note("Real credential form, automatic workspace redirect, and verified paid-status check")
                     page.get_by_label("Export source project",exact=True).select_option(pid)
-                    assert page.get_by_label("Export source job",exact=True).count()==0
+                    page.get_by_label("Export source job",exact=True).select_option(jid)
                     page.get_by_label("Export source drawing",exact=True).select_option(fid)
                     page.get_by_role("button",name="Queue CAD export",exact=True).click()
                     expect(page.get_by_text("Export queued. It will run when a dedicated export worker is configured and online.",exact=True)).to_be_visible()
