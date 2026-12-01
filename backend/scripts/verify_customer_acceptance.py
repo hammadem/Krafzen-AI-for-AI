@@ -790,6 +790,11 @@ def main():
             check(client.post(base+"/chat/project-file-query",headers=other,json=model_question),404)
             check(client.post(base+"/chat/project-file-query",headers=headers,json={**model_question,"session_id":linked["id"]}),404)
             note("Source BIM chat","Named saved IFC query counts actual walls, persists source hash and prevents cross-project access")
+            natural=check(client.post(base+"/chat/project-file-query",headers=headers,json={**model_question,"question":'How many walls are in "a.ifc"?' })).json()
+            assert natural["file_id"]==a and natural["source_sha256"]==answer["source_sha256"]
+            check(client.post(base+"/chat/project-file-query",headers=headers,json={**model_question,"question":"How many walls are in this model?"}),409)
+            note("Natural BIM questions","Natural-language source count matches actual IFC; multiple model ambiguity rejected")
+
 
             mesh=check(client.get(base+"/bim/files/"+a+"/mesh",headers=headers)).json()
             assert mesh["mesh"]["elements"]
