@@ -44,6 +44,7 @@ def _validate_saved_record(record: dict) -> dict:
         "exact_coordinate_entity_diff_v1",
         "manual_translation_entity_diff_v2",
         "automatic_circle_registration_entity_diff_v3",
+        "automatic_geometry_registration_entity_diff_v4",
     ):
         raise ValueError("Saved comparison uses an unsupported method")
     alignment = result.get("alignment")
@@ -64,10 +65,14 @@ def _validate_saved_record(record: dict) -> dict:
             actual = alignment["original_anchor_xy"][idx] - alignment["revised_anchor_xy"][idx]
             if abs(actual - alignment["revised_translation_xy"][idx]) > 0.0000011:
                 raise ValueError("Saved anchor translation is inconsistent")
-    elif method == "automatic_circle_registration_entity_diff_v3":
+    elif method in ("automatic_circle_registration_entity_diff_v3","automatic_geometry_registration_entity_diff_v4"):
         from app.services.dxf_automatic_registration import unit_factor, RESIDUAL_M
-        if not isinstance(alignment,dict) or alignment.get("kind")!="automatic_2d_circle_landmark_registration" or alignment.get("automatically_verified") is not False or alignment.get("physical_reference_verified") is not False or alignment.get("fitted_scale") is not False:
+        if not isinstance(alignment,dict) or alignment.get("kind")!=("automatic_2d_geometry_landmark_registration" if method=="automatic_geometry_registration_entity_diff_v4" else "automatic_2d_circle_landmark_registration") or alignment.get("automatically_verified") is not False or alignment.get("physical_reference_verified") is not False or alignment.get("fitted_scale") is not False:
             raise ValueError("Invalid automatic registration evidence")
+        if method=="automatic_geometry_registration_entity_diff_v4":
+            v=alignment.get("max_line_endpoint_residual_m")
+            if type(v) not in (int,float) or not 0<=v<=RESIDUAL_M or alignment.get("landmark_entity_types") not in (["LINE"],["CIRCLE","LINE"]):
+                raise ValueError("Invalid saved line landmark evidence")
         if alignment.get("original_units")!=result.get("insunits") or alignment.get("declared_unit_factor")!=unit_factor(alignment.get("original_units"),alignment.get("revised_units")):
             raise ValueError("Invalid registration unit conversion")
         if type(alignment.get("matched_landmark_count")) is not int or not 4<=alignment["matched_landmark_count"]<=2000 or alignment.get("heldout_landmark_count")!=min(16,alignment["matched_landmark_count"]):
@@ -200,8 +205,10 @@ def generate_asbuilt_comparison_pdf(record: dict) -> bytes:
     line("Saved at: " + str(record.get("created_at") or "not supplied"))
     line("Report generated UTC: " + datetime.now(UTC).isoformat())
     line("Method: " + result["method"])
-    if result["method"]=="automatic_circle_registration_entity_diff_v3":
+    if result["method"] in ("automatic_circle_registration_entity_diff_v3","automatic_geometry_registration_entity_diff_v4"):
         alignment=result["alignment"]
+        if result["method"]=="automatic_geometry_registration_entity_diff_v4":
+            line("Line/circle landmark registration; endpoint residual metres: "+str(alignment["max_line_endpoint_residual_m"]))
         line("Automatic landmark rotation degrees: "+str(alignment["rotation_degrees"]))
         line("Declared unit conversion factor: "+str(alignment["declared_unit_factor"]))
         line("Translation XY: "+str(alignment["revised_translation_xy"]))

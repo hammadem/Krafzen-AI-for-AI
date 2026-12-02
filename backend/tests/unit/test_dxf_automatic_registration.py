@@ -35,3 +35,31 @@ def test_real_rotated_mm_dxf_registration_and_pdf():
 def test_ambiguous_or_inconsistent_landmarks_abstain(kwargs):
     with pytest.raises(ValueError):
         compare_dxf_bytes(drawing(),drawing(True,**kwargs),automatic_registration=True)
+
+
+def line_drawing(revised=False,wrong=False,duplicate=False):
+    d=ezdxf.new("R2010");d.header["$INSUNITS"]=4 if revised else 6;m=d.modelspace()
+    def pos(x,y):return (-1000*y+5000,1000*x-3000) if revised else (x,y)
+    for i,(x,y) in enumerate([(0,0),(4,0),(1,3),(5,4),(2,6)]):
+        length=1 if duplicate else i+1
+        a=(x,y);b=(x+length,y)
+        if revised and wrong and i==4:
+            a=(x+length/2,y-length/2);b=(x+length/2,y+length/2)
+        m.add_line(pos(*a),pos(*b),dxfattribs={"layer":"REFERENCE"})
+    if revised:m.add_line(pos(0,8),pos(2,8),dxfattribs={"layer":"NEW"})
+    out=StringIO();d.write(out);return out.getvalue().encode()
+
+def test_line_only_registration_and_evidence():
+    r=compare_dxf_bytes(line_drawing(),line_drawing(True),automatic_registration=True)
+    assert r["method"]=="automatic_geometry_registration_entity_diff_v4"
+    assert r["unchanged_count"]==5 and r["added_count"]==1 and r["removed_count"]==0
+    assert r["alignment"]["landmark_entity_types"]==["LINE"]
+    assert r["alignment"]["max_line_endpoint_residual_m"]<1e-8
+    record={"id":"comparison","project_id":"project","original_file_id":"a","revised_file_id":"b","result":r}
+    assert generate_asbuilt_comparison_pdf(record).startswith(b"%PDF-")
+    r["alignment"]["max_line_endpoint_residual_m"]=10
+    with pytest.raises(ValueError):generate_asbuilt_comparison_pdf(record)
+
+def test_line_only_registration_rejects_wrong_orientation_and_repeated_lengths():
+    with pytest.raises(ValueError):compare_dxf_bytes(line_drawing(),line_drawing(True,wrong=True),automatic_registration=True)
+    with pytest.raises(ValueError):compare_dxf_bytes(line_drawing(duplicate=True),line_drawing(True,duplicate=True),automatic_registration=True)

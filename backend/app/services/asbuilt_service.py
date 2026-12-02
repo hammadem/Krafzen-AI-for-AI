@@ -203,7 +203,7 @@ def compare_dxf_bytes(original: bytes, revised: bytes, *, alignment: dict | None
         return results
 
     return {
-        "method": "automatic_circle_registration_entity_diff_v3" if automatic_registration else ("manual_translation_entity_diff_v2" if reference else "exact_coordinate_entity_diff_v1"),
+        "method": ("automatic_geometry_registration_entity_diff_v4" if reference["kind"]=="automatic_2d_geometry_landmark_registration" else "automatic_circle_registration_entity_diff_v3") if automatic_registration else ("manual_translation_entity_diff_v2" if reference else "exact_coordinate_entity_diff_v1"),
         "alignment": reference,
         "preview": overlay,
         "source_hash_sha256": sha256(original).hexdigest(),
@@ -220,7 +220,7 @@ def compare_dxf_bytes(original: bytes, revised: bytes, *, alignment: dict | None
         "unsupported_revised": dict(sorted(new_unsupported.items())),
         "comparison_complete": not (old_unsupported or new_unsupported) and not automatic_registration,
         "requires_professional_review": True,
-        "limitations": ("Automatic registration uses uniquely identified circle layer/radius landmarks, declared unit conversion, XY rotation/translation and residual checks; not verified survey alignment. Exact signature comparison can still report small residual or representation changes as additions/removals. Unsupported geometry is excluded. No fitted scale or physical construction claims." if automatic_registration else (
+        "limitations": ("Automatic registration uses uniquely identified circle radius or line length/layer landmarks, declared unit conversion, XY rotation/translation and residual checks; not verified survey alignment. Exact signature comparison can still report small residual or representation changes as additions/removals. Unsupported geometry is excluded. No fitted scale or physical construction claims." if automatic_registration else (
             "Only exact modelspace coordinates after an explicitly entered 2D "
             "translation (if provided). Anchor points are asserted by the user, "
             "NOT independently verified; no rotation, scaling, automatic model "
