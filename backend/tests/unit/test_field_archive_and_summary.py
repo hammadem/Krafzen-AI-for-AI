@@ -1,5 +1,5 @@
 from io import BytesIO
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
@@ -13,7 +13,7 @@ from app.services.field_evidence_service import generate_field_report_pdf
 async def test_archived_field_project_blocks_mutation():
     pid=str(uuid4())
     user={"user_id":str(uuid4())}
-    with patch("app.routes.field_routes._owned_project",new_callable=AsyncMock,return_value={"id":pid,"archived_at":"2026-12-01"}) as owned, patch("app.routes.field_routes.db") as database:
+    with patch("app.routes.field_routes._owned_project",new_callable=AsyncMock,return_value={"id":pid,"archived_at":"2026-12-01"}) as owned, patch("app.routes.field_routes.db", new=MagicMock()) as database:
         with pytest.raises(HTTPException) as err:
             await create_field_inspection(NewFieldInspection(project_id=pid,title="Inspection",description="Recorded observation"),user)
         assert err.value.status_code==409

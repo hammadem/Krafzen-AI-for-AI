@@ -162,6 +162,7 @@ async def test_photo_upload_persists_scanned_redacted_bytes_and_metadata():
     with (
         patch.object(field_routes, "_owned_field_inspection",
                      AsyncMock(return_value=fake_inspection())),
+        patch.object(field_routes, "_owned_project", AsyncMock(return_value={"id": PROJECT, "archived_at": None})),
         patch.object(field_routes, "run_in_threadpool", inline),
         patch.object(field_routes, "sanitized_photo_bytes",
                      return_value=(sanitized, {
@@ -202,6 +203,7 @@ async def test_photo_upload_rolls_back_storage_if_database_insert_fails():
     with (
         patch.object(field_routes, "_owned_field_inspection",
                      AsyncMock(return_value=fake_inspection())),
+        patch.object(field_routes, "_owned_project", AsyncMock(return_value={"id": PROJECT, "archived_at": None})),
         patch.object(field_routes, "run_in_threadpool", inline),
         patch.object(field_routes, "sanitized_photo_bytes",
                      return_value=(b"\xff\xd8sanitized", {"exif_gps_removed": True})),
