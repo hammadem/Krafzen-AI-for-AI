@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { Camera, Image as ImageIcon } from "lucide-react";
 import {
-    getFieldPhotoSignedUrl, getFieldPhotos, uploadFieldPhoto,
+    getFieldPhotoSignedUrl, getFieldPhotos, uploadFieldPhoto, getProjectFiles, analyzeFieldPhoto,
 } from "@/lib/api/api";
 
 type PhotoEvidence = {
@@ -15,9 +15,9 @@ type PhotoEvidence = {
 };
 
 export default function FieldEvidencePanel({
-    inspectionId, user,
+    inspectionId, projectId, user,
 }: {
-    inspectionId: string; user: User | null;
+    inspectionId: string; projectId:string; user: User | null;
 }) {
     const [open, setOpen] = useState(false);
     const [photos, setPhotos] = useState<PhotoEvidence[]>([]);
@@ -25,10 +25,17 @@ export default function FieldEvidencePanel({
     const [error, setError] = useState<string | null>(null);
     const [notice, setNotice] = useState<string | null>(null);
     const [photoLinks, setPhotoLinks] = useState<Record<string,string>>({});
+    const [drawings,setDrawings]=useState<{id:string;name:string;file_type:string}[]>([]);
+    const [drawingId,setDrawingId]=useState("");
+    const [consent,setConsent]=useState(false);
+    const [analyzing,setAnalyzing]=useState(false);
+    const [candidate,setCandidate]=useState<unknown>(null);
 
     useEffect(() => {
         if (!open || !user?.access_token) return;
         let active = true;
+        setDrawings([]);setDrawingId("");setConsent(false);setCandidate(null);
+        void getProjectFiles(user,projectId).then(result=>{if(active&&result.ok&&Array.isArray(result.data))setDrawings((result.data as unknown as {id:string;name:string;file_type:string}[]).filter(x=>x.file_type==="dxf"));}).catch(()=>{if(active)setError("Reference drawing catalog unavailable");});
         async function load() {
             const response = await getFieldPhotos(user, inspectionId);
             if (!response.ok) throw new Error(response.error?.message || "Cannot load site photos");
@@ -41,7 +48,7 @@ export default function FieldEvidencePanel({
         });
         return () => { active = false; };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [open, inspectionId, user?.access_token]);
+    }, [open, inspectionId, projectId, user?.access_token]);
 
     async function attach(file: File | null) {
         if (!file || !user || uploading) return;
@@ -84,6 +91,13 @@ export default function FieldEvidencePanel({
         }
     }
 
+    async function analyze(photoId:string){
+        if(!user||!consent||analyzing)return;
+        setAnalyzing(true);setError(null);setCandidate(null);
+        try{const result=await analyzeFieldPhoto(user,photoId,drawingId);if(!result.ok)throw Error(result.error?.message||"Visual candidate unavailable");setCandidate(result.data);setNotice("AI candidate saved in observation notes. Reload notes to view it.");}
+        catch(err){setError(err instanceof Error?err.message:"Visual interpretation failed");}finally{setAnalyzing(false);}
+    }
+
     return (
         <div className="border-t border-white/10 pt-3 space-y-2">
             <button type="button" className="flex gap-2 items-center text-xs underline"
@@ -112,6 +126,11 @@ export default function FieldEvidencePanel({
                     {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
                     {photos.length === 0 &&
                         <p className="text-xs text-slate-400">No saved photo evidence for this inspection.</p>}
+                    {photos.length>0&&<div className="space-y-2 rounded border border-white/10 p-2 text-xs">
+                        <label>Optional same-site DXF reference <select value={drawingId} disabled={analyzing} onChange={e=>setDrawingId(e.target.value)} className="block w-full rounded bg-slate-900 p-2"><option value="">Photo only</option>{drawings.map(d=><option key={d.id} value={d.id}>{d.name||d.id}</option>)}</select></label>
+                        <label className="flex gap-2"><input type="checkbox" checked={consent} disabled={analyzing} onChange={e=>setConsent(e.target.checked)}/> I authorize sending sanitized photo and selected drawing preview to the configured external AI provider. I will independently review its candidate observations.</label>
+                        {candidate!==null&&<pre className="whitespace-pre-wrap break-all">{JSON.stringify(candidate,null,2)}</pre>}
+                    </div>}
                     {photos.map(photo => (
                         <div key={photo.id} className="flex items-center gap-2 flex-wrap text-xs">
                             <ImageIcon className="h-4 w-4"/>
@@ -119,6 +138,7 @@ export default function FieldEvidencePanel({
                             <button type="button" onClick={() => void view(photo.id)} className="underline">
                                 Request private photo link
                             </button>
+                            <button type="button" disabled={!consent||analyzing} className="underline disabled:opacity-40" onClick={()=>void analyze(photo.id)}>{analyzing?"Analyzing…":"Propose visual observations"}</button>
                             {photoLinks[photo.id] && (
                                 <a href={photoLinks[photo.id]} target="_blank" rel="noopener noreferrer"
                                     className="text-emerald-300 underline">Open privacy-sanitized observation photo</a>
