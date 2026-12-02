@@ -18,7 +18,7 @@ type Comparison = {
     result: {
         method: string; insunits: number; added_count: number; removed_count: number;
         changed_count?: number; pages?: { page: number; status: string; changed_fraction?: number; difference_bbox_pixels?: number[] | null }[];
-        alignment?: { kind: string; original_anchor_xy: number[]; revised_anchor_xy: number[]; revised_translation_xy: number[] } | null;
+        alignment?: { kind: string; original_anchor_xy: number[]; revised_anchor_xy: number[]; revised_translation_xy: number[]; rotation_degrees?:number; declared_unit_factor?:number; matched_landmark_count?:number; max_heldout_residual_m?:number } | null;
         preview?: AsBuiltPreview;
         unchanged_count: number; comparison_complete: boolean; limitations: string;
         added_samples: { entity: string; layer: string; geometry: string; count: number }[];
@@ -55,6 +55,7 @@ export default function AsBuiltPage() {
     const [error, setError] = useState<string | null>(null);
     const [refresh, setRefresh] = useState(0);
     const [manualAlignment, setManualAlignment] = useState(false);
+    const [autoRegistration,setAutoRegistration]=useState(false);
     const [originalAnchorX, setOriginalAnchorX] = useState("");
     const [originalAnchorY, setOriginalAnchorY] = useState("");
     const [revisedAnchorX, setRevisedAnchorX] = useState("");
@@ -143,7 +144,7 @@ export default function AsBuiltPage() {
                     same_reference_point_confirmed: true,
                 };
             }
-            const response = await createAsBuiltComparison(user, project, original, revised, alignment, drawingFormat);
+            const response = await createAsBuiltComparison(user, project, original, revised, alignment, drawingFormat, autoRegistration && drawingFormat==="dxf");
             fail(response);
             const record = response.data as unknown as Comparison;
             if (!record?.id || !record.result) throw new Error("Server did not return a saved comparison");
@@ -212,7 +213,7 @@ export default function AsBuiltPage() {
                     <>
                         <section className="space-y-4 rounded-xl border border-white/10 p-5">
                             <h2 className="font-semibold">Select two saved {drawingFormat.toUpperCase()} drawings</h2>
-                            <label className="block text-sm">Comparison format <select aria-label="Comparison format" className="ml-2 bg-slate-900 border border-white/20 p-2 rounded" value={drawingFormat} disabled={running} onChange={(e) => { setFiles([]); setOriginal(""); setRevised(""); setManualAlignment(false); setDrawingFormat(e.target.value === "pdf" ? "pdf" : "dxf"); }}><option value="dxf">DXF geometry</option><option value="pdf">PDF visual pages</option></select></label>
+                            <label className="block text-sm">Comparison format <select aria-label="Comparison format" className="ml-2 bg-slate-900 border border-white/20 p-2 rounded" value={drawingFormat} disabled={running} onChange={(e) => { setFiles([]); setOriginal(""); setRevised(""); setManualAlignment(false); setAutoRegistration(false); setDrawingFormat(e.target.value === "pdf" ? "pdf" : "dxf"); }}><option value="dxf">DXF geometry</option><option value="pdf">PDF visual pages</option></select></label>
                             {drawingFormat === "pdf" && <p className="text-sm text-amber-200">Compare page order and rendered pixels only; no automatic registration or physical field verification.</p>}
                             <label className="block text-sm">Project
                                 <select aria-label="Comparison project" value={project} onChange={(e) => setProject(e.target.value)}
@@ -237,7 +238,7 @@ export default function AsBuiltPage() {
                             </div>
                             {drawingFormat === "dxf" && <div className="space-y-3 rounded-lg border border-white/10 p-4">
                                 <label className="flex items-start gap-3 text-sm">
-                                    <input type="checkbox" checked={manualAlignment}
+                                    <input type="checkbox" checked={manualAlignment} disabled={autoRegistration || running}
                                         onChange={(event) => {
                                             setManualAlignment(event.target.checked);
                                             setReferenceConfirmed(false);
@@ -279,6 +280,7 @@ export default function AsBuiltPage() {
                                     </>
                                 )}
                             </div>}
+                            {drawingFormat==="dxf" && <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={autoRegistration} disabled={manualAlignment||running} onChange={e=>setAutoRegistration(e.target.checked)}/> Automatic circle-landmark alignment (at least four unique, redundant unchanged circle landmarks; declared units and residual checks required).</label>}
                             {files.length < 2 && !loading && (
                                 <p className="text-sm text-slate-400">Import two distinct {drawingFormat.toUpperCase()} files into this project using <Link href="/workspace/imports" className="underline">Imports</Link>.</p>
                             )}
@@ -324,7 +326,7 @@ export default function AsBuiltPage() {
                                     <div><p className="text-2xl font-semibold">{difference.unchanged_count}</p><p className="text-xs text-slate-400">Unchanged</p></div>
                                 </div>
                                 <p className="text-sm text-amber-200">{difference.comparison_complete ? "Supported geometric entity types compared." : "Partial comparison: unsupported entities present."}</p>
-                                {difference.alignment && (
+                                {difference.alignment?.kind==="automatic_2d_circle_landmark_registration" ? <p className="text-sm text-amber-200">Automatic landmark fit: rotation {difference.alignment.rotation_degrees?.toFixed(4)}°, unit factor {difference.alignment.declared_unit_factor}, {difference.alignment.matched_landmark_count} landmarks, held-out residual {difference.alignment.max_heldout_residual_m?.toExponential(3)} m. Not independently verified survey alignment.</p> : difference.alignment && (
                                     <p className="text-sm text-amber-200">
                                         Manually supplied revised drawing translation:
                                         {" "}X={difference.alignment.revised_translation_xy[0]},

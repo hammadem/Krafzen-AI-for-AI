@@ -43,6 +43,7 @@ def _validate_saved_record(record: dict) -> dict:
     if method not in (
         "exact_coordinate_entity_diff_v1",
         "manual_translation_entity_diff_v2",
+        "automatic_circle_registration_entity_diff_v3",
     ):
         raise ValueError("Saved comparison uses an unsupported method")
     alignment = result.get("alignment")
@@ -63,6 +64,23 @@ def _validate_saved_record(record: dict) -> dict:
             actual = alignment["original_anchor_xy"][idx] - alignment["revised_anchor_xy"][idx]
             if abs(actual - alignment["revised_translation_xy"][idx]) > 0.0000011:
                 raise ValueError("Saved anchor translation is inconsistent")
+    elif method == "automatic_circle_registration_entity_diff_v3":
+        from app.services.dxf_automatic_registration import unit_factor, RESIDUAL_M
+        if not isinstance(alignment,dict) or alignment.get("kind")!="automatic_2d_circle_landmark_registration" or alignment.get("automatically_verified") is not False or alignment.get("physical_reference_verified") is not False or alignment.get("fitted_scale") is not False:
+            raise ValueError("Invalid automatic registration evidence")
+        if alignment.get("original_units")!=result.get("insunits") or alignment.get("declared_unit_factor")!=unit_factor(alignment.get("original_units"),alignment.get("revised_units")):
+            raise ValueError("Invalid registration unit conversion")
+        if type(alignment.get("matched_landmark_count")) is not int or not 4<=alignment["matched_landmark_count"]<=2000 or alignment.get("heldout_landmark_count")!=min(16,alignment["matched_landmark_count"]):
+            raise ValueError("Invalid landmark counts")
+        for key in ("max_residual_m","max_heldout_residual_m"):
+            value=alignment.get(key)
+            if type(value) not in (int,float) or not isfinite(value) or not 0<=value<=RESIDUAL_M:
+                raise ValueError("Invalid landmark residual")
+        if alignment.get("residual_limit_m")!=RESIDUAL_M or result.get("comparison_complete") is not False:
+            raise ValueError("Invalid registration limitations")
+        angle=alignment.get("rotation_degrees"); delta=alignment.get("revised_translation_xy")
+        if type(angle) not in (int,float) or not isfinite(angle) or abs(angle)>180 or not isinstance(delta,list) or len(delta)!=2 or any(type(x) not in (int,float) or not isfinite(x) or abs(x)>1e7 for x in delta):
+            raise ValueError("Invalid automatic transformation")
     elif alignment is not None:
         raise ValueError("Exact comparison must not claim applied translation")
 
@@ -170,7 +188,15 @@ def generate_asbuilt_comparison_pdf(record: dict) -> bytes:
     line("Saved at: " + str(record.get("created_at") or "not supplied"))
     line("Report generated UTC: " + datetime.now(UTC).isoformat())
     line("Method: " + result["method"])
-    if result.get("alignment"):
+    if result["method"]=="automatic_circle_registration_entity_diff_v3":
+        alignment=result["alignment"]
+        line("Automatic landmark rotation degrees: "+str(alignment["rotation_degrees"]))
+        line("Declared unit conversion factor: "+str(alignment["declared_unit_factor"]))
+        line("Translation XY: "+str(alignment["revised_translation_xy"]))
+        line("Landmarks: "+str(alignment["matched_landmark_count"])+" | Held-out checks: "+str(alignment["heldout_landmark_count"]))
+        line("Maximum residual (m): "+str(alignment["max_residual_m"])+" | Held-out: "+str(alignment["max_heldout_residual_m"]))
+        line("No verified physical registration or fitted scale.")
+    elif result.get("alignment"):
         alignment = result["alignment"]
         line("Manual original anchor XY: " + str(alignment["original_anchor_xy"]))
         line("Manual revised anchor XY: " + str(alignment["revised_anchor_xy"]))
@@ -229,7 +255,7 @@ def generate_asbuilt_comparison_pdf(record: dict) -> bytes:
     section("Interpretation and restrictions")
     line(str(result.get("limitations") or "Source limitations not supplied")[:700])
     line("A change in two drawings is not proof of a physical construction deviation.")
-    line("No automatic/verified registration, site-survey validation, structural approval,")
+    line("No independent site-survey validation, structural approval,")
     line("full BIM geometry comparison, dimensional certification or code approval.")
     line("Status: REQUIRES REVIEW BY A QUALIFIED PROFESSIONAL.", 10, True)
     page_footer()

@@ -11,6 +11,7 @@ from math import isfinite
 from typing import Any
 
 from app.services.asbuilt_overlay_service import preview_differences
+from app.services.dxf_automatic_registration import fit_registration, transform_signature
 
 import ezdxf
 
@@ -170,17 +171,25 @@ def _serialize_signature(signature: tuple) -> dict[str, Any]:
     return {"entity": signature[0], "layer": signature[1], "geometry": str(signature[2:])[:400]}
 
 
-def compare_dxf_bytes(original: bytes, revised: bytes, *, alignment: dict | None = None) -> dict[str, Any]:
+def compare_dxf_bytes(original: bytes, revised: bytes, *, alignment: dict | None = None, automatic_registration: bool = False) -> dict[str, Any]:
     """Compare geometric modelspace entities using common declared units/coordinates.
 
     An entity moved or changed is reported as one removal plus one addition.
     Never claim alignment to field surveys, full structural equivalence, or
     dimensional accuracy of the underlying drawing.
     """
+    if automatic_registration and alignment is not None:
+        raise ValueError('Select either automatic or manual registration')
     translation, reference = _translation(alignment)
     old, old_unsupported, old_units = _read_dxf(original)
     new, new_unsupported, new_units = _read_dxf(revised, translation=translation)
-    if old_units != new_units:
+    if automatic_registration:
+        reference=fit_registration(old,new,old_units,new_units)
+        transformed=Counter()
+        for signature,count in new.items():
+            transformed[transform_signature(signature,reference,_round)]+=count
+        new=transformed
+    elif old_units != new_units:
         raise ValueError("Drawings have different INSUNITS; register and convert units before comparing")
 
     added = new - old
@@ -194,7 +203,7 @@ def compare_dxf_bytes(original: bytes, revised: bytes, *, alignment: dict | None
         return results
 
     return {
-        "method": "manual_translation_entity_diff_v2" if reference else "exact_coordinate_entity_diff_v1",
+        "method": "automatic_circle_registration_entity_diff_v3" if automatic_registration else ("manual_translation_entity_diff_v2" if reference else "exact_coordinate_entity_diff_v1"),
         "alignment": reference,
         "preview": overlay,
         "source_hash_sha256": sha256(original).hexdigest(),
@@ -209,9 +218,9 @@ def compare_dxf_bytes(original: bytes, revised: bytes, *, alignment: dict | None
         "removed_samples": samples(removed),
         "unsupported_original": dict(sorted(old_unsupported.items())),
         "unsupported_revised": dict(sorted(new_unsupported.items())),
-        "comparison_complete": not (old_unsupported or new_unsupported),
+        "comparison_complete": not (old_unsupported or new_unsupported) and not automatic_registration,
         "requires_professional_review": True,
-        "limitations": (
+        "limitations": ("Automatic registration uses uniquely identified circle layer/radius landmarks, declared unit conversion, XY rotation/translation and residual checks; not verified survey alignment. Exact signature comparison can still report small residual or representation changes as additions/removals. Unsupported geometry is excluded. No fitted scale or physical construction claims." if automatic_registration else (
             "Only exact modelspace coordinates after an explicitly entered 2D "
             "translation (if provided). Anchor points are asserted by the user, "
             "NOT independently verified; no rotation, scaling, automatic model "
@@ -219,5 +228,5 @@ def compare_dxf_bytes(original: bytes, revised: bytes, *, alignment: dict | None
             "construction confirmation. Moved/edited entities appear as "
             "additions and removals. The visual preview omits unsupported curves."
 
-        ),
+        )),
     }
