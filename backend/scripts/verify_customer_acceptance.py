@@ -4,6 +4,10 @@ No Stripe requests, fake scanner, mocked API, or production entitlement writes.
 The paid fixture is created only inside a disposable local Supabase stack.
 """
 import io
+import base64
+import hashlib
+import hmac
+import time
 import json
 import os
 import secrets
@@ -50,10 +54,12 @@ def main():
     from app.main import app
     from tests.unit.test_ifc_native_coordination import create_real_solid
     from pypdf import PdfReader
+    from app.core.config import settings
+    from app.services.subscription_service import PLAN_CONFIG
 
     evidence = []
     def save_evidence():
-        Path(os.environ.get("ACCEPTANCE_RESULT_FILE","customer-acceptance.json")).write_text(json.dumps({"scope":"isolated backend API checkpoints; not full customer acceptance","payment":"deferred; local QA fixture only","checks":evidence},indent=2))
+        Path(os.environ.get("ACCEPTANCE_RESULT_FILE","customer-acceptance.json")).write_text(json.dumps({"scope":"isolated backend API checkpoints; not full customer acceptance","payment":"signed local lifecycle verified; external transaction and invoices deferred","checks":evidence},indent=2))
     def note(case, step, status="PASS"):
         evidence.append(dict(case=case, step=step, status=status))
         print(f"{status}: {case} | {step}", flush=True)
@@ -130,7 +136,56 @@ def main():
         check(client.post(base+"/projects/", json={"input_text":"unauthenticated"}),401)
         check(client.post(base+"/projects/", headers=headers, json={"input_text":"unpaid"}),402)
         note("E", "Real Auth account + login; signup credits zero; unpaid and anonymous access rejected")
-        note("E", "Provider checkout, verified payment activation, invoice, actual usage billing", "DEFERRED")
+        # Exercise the real signed HTTP handler, service-role RPC and database.
+        # Only a new local account and a fresh ephemeral key are involved.
+        # Never contacts Dodo or Stripe; no charge or invoice is represented.
+        billing_uid, billing_headers = user()
+        payment_secret=secrets.token_bytes(32)
+        previous_secret=settings.DODO_PAYMENTS_WEBHOOK_SECRET
+        settings.DODO_PAYMENTS_WEBHOOK_SECRET="whsec_"+base64.b64encode(payment_secret).decode()
+        subscription_id="sub_qa_"+secrets.token_hex(8)
+        payment_id="pay_qa_"+secrets.token_hex(8)
+        stamp=datetime.now(timezone.utc)-timedelta(seconds=30)
+        def deliver(kind,event_id,when,payment=payment_id,sub=subscription_id,tampered=False):
+            data={"subscription_id":sub,"payment_id":payment,
+                  "product_id":PLAN_CONFIG["starter"]["monthly"]["dodo_product_id"],
+                  "total_amount":14900,"metadata":{"user_id":billing_uid},
+                  "customer":{"customer_id":"cus_local_qa"}}
+            body=json.dumps({"type":kind,"timestamp":when.isoformat(),"data":data}).encode()
+            signed_at=str(int(time.time()))
+            mac=hmac.new(payment_secret,f"{event_id}.{signed_at}.".encode()+body,hashlib.sha256).digest()
+            signature="v1,"+base64.b64encode(mac).decode()
+            return client.post(base+"/payments/dodo-webhook",content=body,
+                headers={"webhook-id":event_id,"webhook-timestamp":signed_at,
+                         "webhook-signature":"v1,invalid" if tampered else signature})
+        def state():
+            with psycopg2.connect(dsn) as con, con.cursor() as cur:
+                cur.execute("SELECT subscription_status,plan_requests_remaining FROM public.user_subscriptions WHERE user_id=%s",(billing_uid,))
+                return cur.fetchone()
+        try:
+            check(deliver("payment.succeeded","evt_invalid",stamp,tampered=True),400)
+            assert state()[1]==0
+            check(client.post(base+"/projects/",headers=billing_headers,json={"input_text":"unpaid"}),402)
+            assert check(deliver("subscription.active","evt_active",stamp)).json()["status"]=="ignored"
+            assert state()[1]==0
+            assert check(deliver("payment.succeeded","evt_paid",stamp)).json()["outcome"]=="applied"
+            assert state()==("active",50)
+            # Same invoice with a different delivery ID does not reset quota.
+            assert check(deliver("payment.succeeded","evt_duplicate",stamp)).json()["outcome"]=="duplicate"
+            assert check(deliver("payment.failed","evt_failed",stamp+timedelta(seconds=10),payment="pay_failed")).json()["outcome"]=="applied"
+            assert state()[0]=="past_due"
+            check(client.post(base+"/projects/",headers=billing_headers,json={"input_text":"past due"}),402)
+            assert check(deliver("payment.succeeded","evt_stale",stamp+timedelta(seconds=5),payment="pay_stale")).json()["outcome"]=="ignored"
+            assert state()[0]=="past_due"
+            assert check(deliver("payment.succeeded","evt_renew",stamp+timedelta(seconds=20),payment="pay_renew")).json()["outcome"]=="applied"
+            assert state()==("active",50)
+            assert check(deliver("subscription.cancelled","evt_cancel",stamp+timedelta(seconds=25))).json()["outcome"]=="applied"
+            assert state()[0]=="canceled"
+            check(client.post(base+"/projects/",headers=billing_headers,json={"input_text":"canceled"}),402)
+            note("E","Real signed local Dodo HTTP events, atomic database grant, duplicate, failed payment, stale event, renewal, cancellation and paid API denial")
+        finally:
+            settings.DODO_PAYMENTS_WEBHOOK_SECRET=previous_secret
+        note("E", "External provider checkout, actual transaction, invoice, actual usage billing", "DEFERRED")
         paid_fixture(uid)
         paid_fixture(other_uid)
 
@@ -939,7 +994,7 @@ def main():
 
     Path(os.environ.get("ACCEPTANCE_RESULT_FILE","customer-acceptance.json")).write_text(
         json.dumps({"scope":"isolated backend API checkpoints; not full customer acceptance",
-                    "payment":"deferred; local QA fixture only","checks":evidence},indent=2))
+                    "payment":"signed local lifecycle verified; external transaction and invoices deferred","checks":evidence},indent=2))
 
 
 if __name__=="__main__":

@@ -44,6 +44,9 @@ def main():
             sql = SQL.read_text(encoding="utf-8")
             cur.execute(sql)
             cur.execute(sql)  # migration is repeatable
+            ordering=(ROOT / "supabase/migrations/20261202000100_paid_lifecycle_ordering.sql").read_text(encoding="utf-8")
+            cur.execute(ordering)
+            cur.execute(ordering)
             signature = "public.apply_paid_webhook_event(text,text,text,text,uuid,text,text,text,text,timestamp with time zone)"
             for role in ("anon", "authenticated"):
                 cur.execute("SELECT has_function_privilege(%s,%s,'EXECUTE')", (role, signature))
@@ -83,6 +86,17 @@ def main():
             assert apply(cur, "evt_007", "invoice_failed", kind="past_due", occurred="2026-01-18 14:00:00+00") == "applied"
             cur.execute("SELECT subscription_status FROM public.user_subscriptions WHERE user_id=%s", (USER,))
             assert cur.fetchone() == ("past_due",)
+
+            # An older successful invoice must not undo a later failure.
+            assert apply(cur,"evt_late_paid","invoice_late",occurred="2026-01-18 13:45:00+00")=="ignored"
+            assert apply(cur,"evt_equal_paid","invoice_equal",occurred="2026-01-18 14:00:00+00")=="ignored"
+            cur.execute("SELECT subscription_status FROM public.user_subscriptions WHERE user_id=%s",(USER,))
+            assert cur.fetchone()==("past_due",)
+            assert apply(cur,"evt_recovered","invoice_recovered",occurred="2026-01-18 15:00:00+00")=="applied"
+            assert apply(cur,"evt_cancel","sub_001",kind="canceled",occurred="2026-01-18 16:00:00+00")=="applied"
+            assert apply(cur,"evt_late_after_cancel","invoice_late_cancel",occurred="2026-01-18 15:30:00+00")=="ignored"
+            cur.execute("SELECT subscription_status FROM public.user_subscriptions WHERE user_id=%s",(USER,))
+            assert cur.fetchone()==("canceled",)
 
             # Transactional rollback on missing signup row means a later retry
             # can succeed after the account exists.
