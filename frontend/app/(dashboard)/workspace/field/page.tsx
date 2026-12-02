@@ -38,6 +38,7 @@ export default function FieldPage() {
     const [projects, setProjects] = useState<Project[]>([]);
     const [projectId, setProjectId] = useState("");
     const [history, setHistory] = useState<Inspection[]>([]);
+    const [statusFilter, setStatusFilter] = useState<InspectionStatus | "all" | "unresolved">("all");
     const [title, setTitle] = useState("");
     const [description, setDescription] = useState("");
     const [location, setLocation] = useState("");
@@ -78,7 +79,7 @@ export default function FieldPage() {
             setHistory([]); return;
         }
         let active = true;
-        setLoading(true); setError(null);
+        setHistory([]); setLoading(true); setError(null);
         const load = async () => {
             const result = await getFieldInspections(user, projectId);
             if (!result.ok) throw new Error(result.error?.message || "Cannot load saved inspections");
@@ -182,7 +183,7 @@ export default function FieldPage() {
                         <section className="space-y-4 rounded-xl border border-white/10 p-5">
                             <div className="flex gap-2 items-center"><ClipboardList className="h-5 w-5"/><h2 className="font-semibold">New on-site observation</h2></div>
                             <label className="block text-sm">Project
-                                <select aria-label="Inspection project" value={projectId} onChange={(e) => setProjectId(e.target.value)}
+                                <select aria-label="Inspection project" value={projectId} disabled={busy || downloadingReport} onChange={(e) => { setHistory([]); setProjectId(e.target.value); setStatusFilter("all"); }}
                                     className="mt-2 w-full rounded-lg border border-white/20 bg-slate-900 p-2">
                                     {projects.length === 0 && <option value="">No projects found</option>}
                                     {projects.map((p) => <option key={p.id} value={p.id}>{p.input_text || p.id}</option>)}
@@ -218,7 +219,7 @@ export default function FieldPage() {
                                     </select>
                                 </label>
                             </div>
-                            <button type="button" onClick={() => void submitObservation()} disabled={!projectId || busy}
+                            <button type="button" onClick={() => void submitObservation()} disabled={!projectId || busy || loading}
                                 className="rounded-lg bg-emerald-300 px-4 py-2 text-sm font-semibold text-slate-950 disabled:opacity-40">
                                 {busy ? "Saving…" : "Save observation"}
                             </button>
@@ -227,17 +228,24 @@ export default function FieldPage() {
                             <div className="flex items-center justify-between gap-3">
                                 <h2 className="font-semibold">Inspection history ({history.length})</h2>
                                 <button type="button" onClick={() => void downloadFieldReport()}
-                                    disabled={downloadingReport || !projectId}
+                                    disabled={downloadingReport || !projectId || loading}
                                     className="flex items-center gap-2 text-xs underline disabled:opacity-40">
                                     <FileDown className="h-4 w-4"/>
                                     {downloadingReport ? "Generating PDF…" : "Download observed field report PDF"}
                                 </button>
                             </div>
+                            {!loading && <div className="space-y-2 text-sm">
+                                <p>Loaded observations: {history.length} · Unresolved: {history.filter(x => x.status === "open" || x.status === "in_progress").length} · Awaiting verification: {history.filter(x => x.status === "resolved").length}</p>
+                                {history.length >= 100 && <p className="text-amber-200">History is limited to the latest 100 records; counts describe the loaded records only.</p>}
+                                <label>Status filter <select aria-label="Observation status filter" value={statusFilter} onChange={e => setStatusFilter(e.target.value as typeof statusFilter)} className="ml-2 rounded border border-white/20 bg-slate-900 p-2">
+                                    <option value="all">All loaded records</option><option value="unresolved">Unresolved</option><option value="open">Open</option><option value="in_progress">In progress</option><option value="resolved">Awaiting verification</option><option value="verified">User-marked verified</option>
+                                </select></label>
+                            </div>}
                             {loading && <p role="status">Loading saved field observations…</p>}
                             {!loading && history.length === 0 && (
                                 <p className="text-sm text-slate-400">No field observations recorded for this project.</p>
                             )}
-                            {history.map((item) => (
+                            {!loading && history.filter(item => statusFilter === "all" || (statusFilter === "unresolved" ? ["open","in_progress"].includes(item.status) : item.status === statusFilter)).map((item) => (
                                 <article key={item.id} className="rounded-xl border border-white/10 p-4 text-sm space-y-2">
                                     <div className="flex justify-between items-start gap-2">
                                         <h3 className="font-semibold">{item.title}</h3>

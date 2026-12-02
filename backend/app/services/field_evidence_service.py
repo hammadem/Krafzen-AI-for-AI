@@ -124,9 +124,16 @@ def generate_field_report_pdf(project_id: str, rows: list[dict]) -> bytes:
     line(f"Project: {project_id}")
     line(f"Generated UTC: {datetime.now(UTC).isoformat()}")
     line(f"Verified persisted inspection records included: {len(rows)}")
+    counts = {status: sum(row.get("status") == status for row in rows) for status in ("open", "in_progress", "resolved", "verified")}
+    unresolved = counts["open"] + counts["in_progress"]
+    line(f"Unresolved observations: {unresolved} | Awaiting verification: {counts['resolved']} | User-marked verified: {counts['verified']}", 10, True)
+    line("Unresolved high or critical observations: " + str(sum(row.get("status") in ("open", "in_progress") and row.get("severity") in ("high", "critical") for row in rows)))
+    line("Records without stored photo references: " + str(sum(not row.get("report_photos") for row in rows)))
+    line("Status counts are recorded user states, not independent inspection certification.")
     y -= 16
     for record in rows:
         line("Observation: " + str(record.get("title") or ""), 11, True)
+        line("Record ID: " + str(record.get("id") or "not supplied"))
         line("Recorded status: " + str(record.get("status") or "unknown"))
         line("Discipline/severity: " + str(record.get("discipline") or "") +
              " / " + str(record.get("severity") or ""))
