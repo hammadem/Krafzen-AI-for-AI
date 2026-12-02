@@ -43,6 +43,10 @@ jobs:
           clamscan --no-summary --official-db-only=yes --fail-if-cvd-older-than=3 \
             --max-filesize=50M --max-scansize=150M --alert-exceeds-max=yes \
             --alert-encrypted=yes "$sample"
+      - name: Verify real private scanner HTTP contract
+        env:
+          PYTHONPATH: backend
+        run: python backend/scripts/verify_private_scanner_http.py
       - name: Start disposable Supabase
         id: local_stack
         env:
