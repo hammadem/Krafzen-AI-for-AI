@@ -8,6 +8,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.utils import simpleSplit
 from reportlab.pdfgen import canvas
 from app.services.dxf_preview_service import render_dxf_preview
+from app.services.dxf_discipline_evidence import inspect_inventory
 
 def build_review_pdf(raw: bytes, record: dict, marks: list[dict]) -> bytes:
     version = int(record.get("version") or 1)
@@ -99,6 +100,24 @@ def build_review_pdf(raw: bytes, record: dict, marks: list[dict]) -> bytes:
         line(f"ID: {mark['id']}")
         line(f"Author: {mark.get('created_by','')} | {mark.get('created_at','')}")
         line(mark["comment"])
+    c.showPage()
+    y=height-42
+    evidence=inspect_inventory(raw)
+    line("Native drawing evidence","Helvetica-Bold",16)
+    line("Source declarations and geometry - professional review required.")
+    line("DXF INSUNITS: "+str(evidence["insunits"]))
+    line("Discipline layer hints: "+str(evidence["discipline_entity_counts"]))
+    line("Dimension definitions: "+str(evidence["dimension_count"])+" | unavailable: "+str(evidence["dimension_measurement_unavailable_count"]))
+    line("Text entities: "+str(evidence["note_count"])+" | block references: "+str(evidence["symbol_reference_count"]))
+    for d in evidence["dimensions"]:
+        line("Handle "+d["handle"]+" | "+d["layer"]+" | "+str(d.get("measurement"))+" "+str(d.get("measurement_unit") or "unavailable"))
+        if d.get("text_override_present"):line("Source text override: "+d["dimension_text"])
+    for n in evidence["notes"]:
+        line("Text "+n["handle"]+" | "+n["layer"]+" | "+n["text"])
+    for b in evidence["symbols"]:
+        line("Block "+b["handle"]+" | "+b["layer"]+" | "+b["block_name"])
+    if evidence["truncated"]:line("Bounded excerpt: not all inventory rows are included.")
+    line(evidence["limitations"])
     c.save()
     result=stream.getvalue()
     if len(result)>10*1024*1024:
