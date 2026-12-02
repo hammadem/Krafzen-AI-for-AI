@@ -512,6 +512,21 @@ def main():
         check(client.patch(task_url,headers=headers,json={"expected_status":"completed","status":"in_progress"}))
         check(client.patch(task_url,headers=other,json={"expected_status":"in_progress","status":"submitted"}),409)
         check(client.get(base+"/projects/"+p,headers=other),403)
+        # Verify all discipline roles through real membership changes and actual task RPCs.
+        for specialized,discipline in (("project_manager","other"),("architect","architecture"),("engineer","structural"),("bim_coordinator","mechanical"),("reviewer","electrical")):
+            assert check(client.patch(member_path,headers=headers,json={"role":specialized})).json()["role"]==specialized
+            payload={"project_id":p,"workspace_id":ws,"assignee_id":other_uid,"title":"Role-specific review","discipline":discipline}
+            new_task=check(client.post(tasks,headers=headers,json=payload),201).json()
+            new_url=base+"/assignments/"+new_task["id"]
+            if specialized in ("architect","engineer"):
+                disallowed="structural" if specialized=="architect" else "architecture"
+                check(client.post(tasks,headers=headers,json={**payload,"discipline":disallowed}),403)
+            check(client.patch(new_url,headers=other,json={"expected_status":"assigned","status":"in_progress"}))
+            check(client.patch(member_path,headers=headers,json={"role":"viewer"}))
+            check(client.patch(new_url,headers=other,json={"expected_status":"in_progress","status":"submitted"}),409)
+            check(client.delete(new_url,headers=headers))
+        check(client.patch(member_path,headers=headers,json={"role":"owner"}),400)
+        note("Discipline roles","Actual project manager, architect, engineer, BIM coordinator and reviewer assignments; discipline rejection and immediate role downgrade")
         check(client.delete(member_path,headers=headers))
         assert not any(x["id"]==task["id"] for x in check(client.get(tasks,headers=other)).json())
         note("Assignments","Real member assignment, role downgrade, owner approval, membership revocation and no implicit file access")

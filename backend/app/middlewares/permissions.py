@@ -33,92 +33,86 @@ def require_permission(required_perm: EnterprisePermission) -> Callable:
         cache_key = (org_str, user_id)
         now = time.monotonic()
 
-        # Fast path: use cached tenant & role verification if within 60s TTL
-        cached = _PERM_CACHE.get(cache_key)
-        # Residency operations are sensitive: recheck membership and plan live.
         residency_permission = required_perm in (EnterprisePermission.RESIDENCY_READ, EnterprisePermission.RESIDENCY_MANAGE)
-        if cached and cached[1] > now and not residency_permission:
-            user_role = cached[0]
+        client = supabase_service.client or db
+
+        # 1. Tenant Verification
+        ws_res = (
+            client.table("workspaces")
+            .select("id, owner_id")
+            .eq("id", org_str)
+            .execute()
+        )
+        if not ws_res.data:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={
+                    "error": {
+                        "code": "ORGANIZATION_NOT_FOUND",
+                        "message": f"Organization '{organization_id}' not found.",
+                    }
+                },
+            )
+
+        # 2. Verify Enterprise Subscription
+        sub_res = (
+            client.table("user_subscriptions")
+            .select("*")
+            .eq("user_id", str(ws_res.data[0]["owner_id"]) if residency_permission else user_id)
+            .execute()
+        )
+        is_enterprise = False
+        if sub_res and sub_res.data:
+            row = sub_res.data[0]
+            plan = (row.get("plan_name") or row.get("plan_tier") or "").lower()
+            status_val = (row.get("subscription_status") or "").lower()
+            if residency_permission:
+                from app.services.subscription_service import subscription_service
+                is_enterprise = plan in ("enterprise", "enterprise_plus") and subscription_service._is_paid_subscriber(row)
+            elif plan in ("enterprise", "enterprise_plus") and status_val in ("active", "trial"):
+                is_enterprise = True
+
+        if not is_enterprise:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "error": {
+                        "code": "ENTITLEMENT_DENIED",
+                        "message": "Enterprise subscription required.",
+                    }
+                },
+            )
+
+        # 3. Cross-Organization Isolation & Membership Resolution
+        user_role = None
+        member_res = (
+            client.table("workspace_members")
+            .select("role")
+            .eq("workspace_id", org_str)
+            .eq("user_id", user_id)
+            .execute()
+        )
+
+        if member_res.data and len(member_res.data) > 0:
+            raw_role = member_res.data[0].get("role")
+            user_role = str(raw_role).lower().strip() if raw_role else None
         else:
-            client = supabase_service.client or db
+            ws_owner = ws_res.data[0].get("owner_id")
+            if ws_owner and str(ws_owner) == user_id:
+                user_role = "admin"
 
-            # 1. Tenant Verification
-            ws_res = (
-                client.table("workspaces")
-                .select("id, owner_id")
-                .eq("id", org_str)
-                .execute()
-            )
-            if not ws_res.data:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail={
-                        "error": {
-                            "code": "ORGANIZATION_NOT_FOUND",
-                            "message": f"Organization '{organization_id}' not found.",
-                        }
-                    },
-                )
-
-            # 2. Verify Enterprise Subscription
-            sub_res = (
-                client.table("user_subscriptions")
-                .select("*")
-                .eq("user_id", str(ws_res.data[0]["owner_id"]) if residency_permission else user_id)
-                .execute()
-            )
-            is_enterprise = False
-            if sub_res and sub_res.data:
-                row = sub_res.data[0]
-                plan = (row.get("plan_name") or row.get("plan_tier") or "").lower()
-                status_val = (row.get("subscription_status") or "").lower()
-                if residency_permission:
-                    from app.services.subscription_service import subscription_service
-                    is_enterprise = plan in ("enterprise", "enterprise_plus") and subscription_service._is_paid_subscriber(row)
-                elif plan in ("enterprise", "enterprise_plus") and status_val in ("active", "trial"):
-                    is_enterprise = True
-
-            if not is_enterprise:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail={
-                        "error": {
-                            "code": "ENTITLEMENT_DENIED",
-                            "message": "Enterprise subscription required.",
-                        }
-                    },
-                )
-
-            # 3. Cross-Organization Isolation & Membership Resolution
-            user_role = None
-            member_res = (
-                client.table("workspace_members")
-                .select("role")
-                .eq("workspace_id", org_str)
-                .eq("user_id", user_id)
-                .execute()
+        if not user_role:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "error": {
+                        "code": "ACCESS_DENIED_CROSS_TENANT",
+                        "message": "User is not authorized for this workspace.",
+                    }
+                },
             )
 
-            if member_res.data and len(member_res.data) > 0:
-                raw_role = member_res.data[0].get("role")
-                user_role = str(raw_role).lower().strip() if raw_role else "member"
-            else:
-                ws_owner = ws_res.data[0].get("owner_id")
-                if ws_owner and str(ws_owner) == user_id:
-                    user_role = "admin"
-
-            if not user_role:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail={
-                        "error": {
-                            "code": "ACCESS_DENIED_CROSS_TENANT",
-                            "message": "User is not authorized for this workspace.",
-                        }
-                    },
-                )
-
-            _PERM_CACHE[cache_key] = (user_role, now + _CACHE_TTL_SECONDS)
+        # Never cache permissions across requests.
 
         # 4. Enforce Role Permissions
         allowed_permissions = ROLE_PERMISSIONS.get(user_role, set())

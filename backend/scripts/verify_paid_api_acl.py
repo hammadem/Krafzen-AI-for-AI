@@ -21,6 +21,15 @@ def main():
             cur.execute(migration.with_name("029_personal_design_assets.sql").read_text())
             cur.execute(migration.with_name("030_durable_billing_revision_notifications.sql").read_text())
             cur.execute(migration.with_name("031_asbuilt_review_comments.sql").read_text())
+            cur.execute(migration.with_name("032_multidisciplinary_roles.sql").read_text())
+            for role_name in ("admin","member","project_manager","architect","engineer","bim_coordinator","reviewer","viewer","unknown"):
+                for discipline in ("architecture","structural","mechanical","electrical","plumbing","site","other"):
+                    expected=role_name in ("admin","member","project_manager","bim_coordinator","reviewer") or (role_name=="architect" and discipline=="architecture") or (role_name=="engineer" and discipline in ("structural","mechanical","electrical","plumbing","site"))
+                    cur.execute("SELECT public.krafzen_role_can_accept_task(%s,%s)",(role_name,discipline))
+                    assert cur.fetchone()[0] is expected
+            for browser in ("anon","authenticated"):
+                cur.execute("SELECT has_function_privilege(%s,'public.krafzen_role_can_accept_task(text,text)','EXECUTE')",(browser,))
+                assert not cur.fetchone()[0]
             for table in ("room_templates","profile_avatars"):
                 for browser_role in ("anon","authenticated"):
                     cur.execute("SELECT has_table_privilege(%s,%s,'SELECT')",(browser_role,"public."+table))
