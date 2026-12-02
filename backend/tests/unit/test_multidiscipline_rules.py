@@ -71,3 +71,15 @@ def test_expanded_accessibility_catalog_has_official_section_provenance(rule_id,
 
 def test_catalog_identifiers_unique():
     assert len({r["rule_id"] for r in RULES})==len(RULES)
+
+
+@pytest.mark.parametrize("rule_id,threshold,chapter", [["ADA-302.2-carpet-pile",0.5,3],["ADA-302.3-opening",0.5,3],["ADA-307.2-projection",4,3],["ADA-307.3-overhang",12,3],["ADA-403.5.1-width",36,4],["ADA-406.2-counter-slope",5,4],["ADA-406.3-flare",10,4],["ADA-406.4-top-length",36,4],["ADA-503.2-pullup-width",96,5],["ADA-503.2-pullup-length",20,5],["ADA-503.3.1-aisle",60,5],["ADA-602.5-support",15,6],["ADA-602.5-front",5,6],["ADA-602.6-water-height",4,6],["ADA-604.5.1-side-length",42,6],["ADA-604.5.1-side-start",12,6],["ADA-604.5.1-side-end",54,6],["ADA-604.5.2-rear-length",36,6],["ADA-605.2-urinal-rim",17,6],["ADA-605.2-urinal-depth",13.5,6],["ADA-608.2.2-rollin-width",30,6],["ADA-608.2.2-rollin-depth",60,6],["ADA-608.2.2-rollin-entry",60,6],["ADA-608.7-rollin-threshold",0.5,6],["ADA-609.2.1-grab-min",1.25,6],["ADA-609.2.1-grab-max",2,6],["ADA-609.4-grab-min",33,6],["ADA-609.4-grab-max",36,6],["ADA-703.2.1-raised-depth",0.03125,7],["ADA-703.2.5-height-min",0.625,7],["ADA-703.2.5-height-max",2,7]])
+def test_added_accessibility_rule_provenance_and_abstention(rule_id,threshold,chapter):
+    rule=next(r for r in RULES if r["rule_id"]==rule_id)
+    assert rule["threshold"]==threshold
+    finding=check(rule,threshold)["rule_results"][0]
+    assert finding["result"]=="pass"
+    assert finding["source_url"]==f"https://www.access-board.gov/ada/chapter/ch0{chapter}/"
+    assert finding["evidence"]["independently_verified"] is False
+    assert check(rule,threshold,applicability_confirmed=False)["counts"]["unknown"]==1
+    assert check(rule,None)["counts"]["unknown"]==1
