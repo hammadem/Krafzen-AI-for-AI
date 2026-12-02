@@ -1,0 +1,30 @@
+name: Counterfactual architectural symbol experiment
+on:
+  pull_request:
+    branches: ['fix/**']
+    paths: ['backend/scripts/train_symbol_counterfactual.py','.github/workflows/aec-symbol-counterfactual.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  train:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      OPENBLAS_NUM_THREADS: '2'
+      OMP_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy==2.3.5 pillow==12.3.0 scikit-image==0.26.0 scikit-learn==1.8.0
+      - run: python backend/scripts/train_symbol_counterfactual.py --output-dir /tmp/symbol-counterfactual
+      - run: python -c "import json; d=json.load(open('/tmp/symbol-counterfactual/evaluation.json')); assert d['synthetic_gate_met'] and d['reload_probability_parity'] and not d['external_release_gate_met']"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: symbol-counterfactual-experiment
+          path: /tmp/symbol-counterfactual
+          retention-days: 14
+          if-no-files-found: error
