@@ -132,7 +132,7 @@ def build_saved_bim_pdf(record, kind):
         if key in result:
             line(key + ": " + _canonical(result[key]))
     if method == "ifc_guid_mesh_revision_v1":
-        for key in ("counts", "unchanged_mesh_and_identity_count", "ambiguous_duplicate_guids", "missing_guid_count"):
+        for key in ("counts", "unchanged_mesh_and_identity_count", "axis_extent_changed_count", "bounding_box_center_shift_count", "ambiguous_duplicate_guids", "missing_guid_count"):
             if key in revision:
                 line(key + ": " + _canonical(revision[key]))
     for title, rows, truncated in groups:

@@ -26,6 +26,8 @@ def extract_ifc_mesh(path: str) -> dict:
 
     settings = ifcopenshell.geom.settings()
     settings.set(settings.USE_WORLD_COORDS, True)
+    # Explicit SI output irrespective of the source file length unit.
+    settings.set("convert-back-units", False)
 
     products = [
         item for item in model.by_type("IfcProduct")
@@ -98,6 +100,7 @@ def extract_ifc_mesh(path: str) -> dict:
         "type": "ifc_true_mesh",
         "schema": schema,
         "geometry_source": "actual_ifc_product_tessellation",
+        "length_unit": "m",
         "elements": elements,
         "rendered_element_count": len(elements),
         "represented_product_count": len(products),
