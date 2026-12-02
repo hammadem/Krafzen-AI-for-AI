@@ -1,7 +1,7 @@
 "use client";
 import {useEffect,useState} from "react";
 import {getApiBaseUrl} from "@/lib/api/utils";
-const categories={imports:"Imports",exports:"Export results",reviews:"Drawing reviews and review-required exports",field:"Field observations",collaboration:"Project assignments and collaboration",validation:"BIM and compliance validation"};
+const categories={imports:"Imports",exports:"Export results",reviews:"Drawing reviews and review-required exports",field:"Field observations",collaboration:"Project assignments and collaboration",validation:"BIM and compliance validation",billing:"Billing and subscription updates"};
 type Preferences=Record<keyof typeof categories,boolean>;
 export default function NotificationPreferences({user,onReadAll}:{user:User|null;onReadAll:()=>void}){
  const [open,setOpen]=useState(false),[prefs,setPrefs]=useState<Preferences|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");

@@ -615,6 +615,10 @@ def main():
         assert revision["file"]["version"]==2 and revision["geometry"]["parent_file_id"]==new_room["id"]
         assert check(client.get(base+"/reviews/files/"+new_room["id"]+"/layers",headers=headers)).json()["source_sha256"]==layers["source_sha256"]
         note("Entity edit","Native copy preview and actual private immutable DXF revision, wrong hash and cross-account denied")
+        revision_inbox=check(client.get(base+"/notifications/",headers=headers)).json()
+        assert any(n["type"]=="revision_update" and n["metadata"]["source_id"]==revision["file"]["id"] for n in revision_inbox)
+        assert not any(n["type"]=="revision_update" and n["metadata"]["source_id"]==revision["file"]["id"] for n in check(client.get(base+"/notifications/",headers=other)).json())
+        note("Notifications","Saved native revision emits owner-only persisted notification")
 
 
         catalog=check(client.get(base+"/files/project/"+fresh,headers=headers)).json()
@@ -803,13 +807,18 @@ def main():
             assert found["finding_count"]==1 and found["findings"][0]["kind"]=="coincident_line"
             assert client.get(base+"/reviews/files/"+did+"/findings",headers=other).status_code in (403,404)
             note("Reviews","Real scanned duplicate-line drawing with exact source-backed diagnostic and tenant denial")
+            check(client.get(base+"/reviews/files/"+did+"/findings",headers=headers))
+            review_inbox=check(client.get(base+"/notifications/",headers=headers)).json()
+            assert sum(n["type"]=="review_completed" and n["metadata"]["source_id"]==did for n in review_inbox)==1
+            assert any(n["type"]=="import_failed" and n["metadata"]["http_status"]==422 for n in review_inbox)
+            note("Notifications","Real failed import and source review notify; repeated same-source review deduplicates")
             inbox_path = base + "/dashboard/notifications"
             unread = check(client.get(inbox_path,headers=headers,params={"unread_only":True,"limit":1})).json()
             assert unread["total"] >= 2 and len(unread["notifications"]) == 1
-            notification = unread["notifications"][0]
-            assert notification["title"] == "Import completed" and notification["read"] is False
+            notification = next(n for n in check(client.get(inbox_path,headers=headers,params={"unread_only":True,"limit":100})).json()["notifications"] if n["title"]=="Import completed")
+            assert notification["read"] is False
             second = check(client.get(inbox_path,headers=headers,params={"unread_only":True,"limit":1,"offset":1})).json()
-            assert second["notifications"][0]["id"] != notification["id"]
+            assert second["notifications"][0]["id"] != unread["notifications"][0]["id"]
             notification_id = notification["id"]
             check(client.patch(inbox_path+"/"+notification_id+"/read",headers=other),404)
             assert all(row["id"] != notification_id for row in check(client.get(inbox_path,headers=other)).json()["notifications"])
