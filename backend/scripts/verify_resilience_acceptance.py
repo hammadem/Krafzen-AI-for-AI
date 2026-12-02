@@ -131,6 +131,7 @@ def main():
             error=proc.stderr
             if pg_env["PGPASSWORD"]:error=error.replace(pg_env["PGPASSWORD"],"[redacted]")
             raise RuntimeError(f"{name} failed ({proc.returncode}): {error[-3000:]}")
+        return proc.stdout
     target="qa_restore_"+secrets.token_hex(6)
     parts=urlsplit(dsn);target_dsn=urlunsplit((parts.scheme,parts.netloc,"/"+target,"",""))
     with TemporaryDirectory(prefix="krafzen-local-backup-") as tmp:
@@ -143,14 +144,34 @@ def main():
         try:
             with con.cursor() as cur:cur.execute(sql.SQL("CREATE DATABASE {} TEMPLATE template0").format(sql.Identifier(target)))
             try:
-                pg_command("pg_restore",["--no-owner","--exit-on-error","--dbname",target,str(archive)],tmp,target)
+                # Provider-owned extension functions cannot be re-granted by the
+                # application database administrator. Exclude only extension ACLs;
+                # retain application schema ACLs, constraints, RLS and table data.
+                toc=pg_command("pg_restore",["--list",str(archive)],tmp,target)
+                entries=toc.splitlines()
+                provider_acl=[line for line in entries if re.search(r"\b(?:ACL|DEFAULT ACL) extensions\s",line)]
+                use_list=Path(tmp)/"restore.list"
+                use_list.write_text("\n".join(";" + line if line in provider_acl else line for line in entries)+"\n")
+                pg_command("pg_restore",["--no-owner","--exit-on-error","--use-list",str(use_list),"--dbname",target,str(archive)],tmp,target)
                 with psycopg2.connect(target_dsn) as restored,restored.cursor() as cur:
+                    # Verify representative application ACLs and RLS after restore.
+                    with psycopg2.connect(dsn) as original,original.cursor() as source_cur:
+                        for table in ("projects","jobs","files","user_subscriptions"):
+                            q="""SELECT c.relrowsecurity,c.relforcerowsecurity,
+                                has_table_privilege('authenticated',c.oid,'SELECT'),
+                                has_table_privilege('authenticated',c.oid,'INSERT'),
+                                has_table_privilege('authenticated',c.oid,'UPDATE'),
+                                has_table_privilege('authenticated',c.oid,'DELETE')
+                                FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+                                WHERE n.nspname='public' AND c.relname=%s"""
+                            source_cur.execute(q,(table,));cur.execute(q,(table,))
+                            assert cur.fetchone()==source_cur.fetchone(),table
                     for uid,headers,pid,jid in rows:
                         cur.execute("SELECT user_id FROM public.projects WHERE id=%s",(pid,));assert str(cur.fetchone()[0])==uid
                         cur.execute("SELECT project_id FROM public.jobs WHERE id=%s",(jid,));assert str(cur.fetchone()[0])==pid
                     for item,record,raw,statuses in uploads:
                         cur.execute("SELECT project_id,size_bytes FROM public.files WHERE id=%s",(record["id"],));p,size=cur.fetchone();assert str(p)==item[2] and int(size)==len(raw)
-                note("actual application database backup and isolated restore",excluded_table_data=["vault.secrets"],managed_secret_recovery_verified=False,projects=12,jobs=12,files=4,archive_bytes=archive.stat().st_size,archive_sha256=sha256(archive.read_bytes()).hexdigest())
+                note("actual application database backup and isolated restore",excluded_table_data=["vault.secrets"],managed_secret_recovery_verified=False,provider_extension_acl_entries_excluded=len(provider_acl),application_acl_and_rls_verified=True,projects=12,jobs=12,files=4,archive_bytes=archive.stat().st_size,archive_sha256=sha256(archive.read_bytes()).hexdigest())
             finally:
                 with con.cursor() as cur:cur.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(target)))
         finally:con.close()
