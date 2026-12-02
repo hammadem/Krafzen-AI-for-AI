@@ -26,12 +26,12 @@ router = APIRouter()
 async def health_check():
     """Basic health check endpoint (Render probes GET /health)."""
     try:
-        result = db.table("projects").select("id", count="exact").execute()
+        await run_in_threadpool(lambda: db.table("projects").select("id").limit(1).execute())
         return {
             "status": "healthy",
             "timestamp": datetime.now(UTC).isoformat(),
             "service": "KRAFZEN AI Backend",
-            "db_project_count": result.count,
+            "database": "reachable",
         }
     except (APIError, HTTPError, RuntimeError):
         return {
@@ -137,6 +137,10 @@ async def readiness_check():
         "ada_assessment_schema": ("compliance_assessments", "id"),
         "field_photo_schema": ("field_photos", "id"),
         "bim_spatial_screen_schema": ("bim_spatial_screenings", "id"),
+        "bim_validation_schema": ("bim_model_validations", "id"),
+        "assignment_schema": ("project_assignments", "id,workspace_id,assignee_id,status"),
+        "notification_preference_schema": ("notification_preferences", "user_id,billing"),
+        "notification_event_schema": ("notifications", "id,event_key"),
     }
     schema_checks = {name: False for name in required_schema}
     if database_ready:
@@ -190,6 +194,7 @@ async def readiness_check():
         "dwg_converter": dwg_ready,
         "import_scanner_detected": scanner_detected,
         "import_signature_metadata_current": scanner["scanner_signature_metadata_current"],
+        "import_scanner_capacity": not scanner.get("local_scanner_capacity_insufficient", False),
         "ifc_parser_installed": ifc_parser_installed,
         "dxf_tracer_detected": potrace_detected,
         **schema_checks,
@@ -220,8 +225,9 @@ async def import_capabilities():
         "ifc_parser_installed": importlib.util.find_spec("ifcopenshell") is not None,
         "dxf_tracer_detected": bool(shutil.which("potrace")),
     }
+    prerequisites = all(checks.get(key) is True for key in ("scanner_binary_detected", "scanner_signature_metadata_current", "ifc_parser_installed", "dxf_tracer_detected")) and not checks.get("local_scanner_capacity_insufficient", False)
     return {
-        "status": "prerequisites_detected" if all(checks.values()) else "incomplete",
+        "status": "prerequisites_detected" if prerequisites else "incomplete",
         "dependencies": checks,
         "scanner_signatures_verified": False,
         "diagnostic_scope": "Binary and signature date only; actual scanning and storage are verified separately.",

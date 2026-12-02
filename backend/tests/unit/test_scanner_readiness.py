@@ -25,3 +25,17 @@ def test_scan_is_bounded_and_rejects_unavailable(tmp_path):
             with pytest.raises(HTTPException) as exc: import_service._scan_file(path)
         assert exc.value.status_code==429
     finally: import_service._scan_slot.release()
+
+
+def test_tiny_container_never_starts_local_scanner(tmp_path):
+    path=tmp_path/"test.dxf";path.write_bytes(b"test")
+    with patch("app.services.scanner_capacity.container_memory_limit",return_value=512*1024**2),patch.object(import_service.subprocess,"run") as run:
+        with pytest.raises(HTTPException) as err: import_service._scan_file(path)
+    assert err.value.status_code==503
+    run.assert_not_called()
+
+@pytest.mark.parametrize("limit,insufficient",[(512*1024**2,True),(3*1024**3,False),(None,False)])
+def test_local_scanner_memory_capacity(limit,insufficient):
+    from app.services.scanner_capacity import local_scanner_capacity_insufficient
+    with patch("app.services.scanner_capacity.container_memory_limit",return_value=limit):
+        assert local_scanner_capacity_insufficient() is insufficient
