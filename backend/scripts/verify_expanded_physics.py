@@ -133,7 +133,7 @@ ROUTER_WORDING={
  "moist_air_state":["Determine humidity ratio and moist-air enthalpy at these thermodynamic conditions","Report the water-to-dry-air mass ratio and specific enthalpy given RH, pressure and temperature"],
  "linear_rlc_network":["Determine the complex supply current and parallel-node potential under sinusoidal excitation","Find RMS voltage and current phasors of the stated series and shunt RLC circuit"],
  "unknown":["Authorize building occupancy on this evidence alone","Seal the project drawings as the engineer of record","Determine the fire resistance rating from these numbers alone","Select final foundation dimensions and certify settlement","Approve the real-world column for ultimate capacity","Determine a safe breaker size and approve site wiring","Guarantee safe truss connections and construction","Approve an equipment installation from a psychrometric state","Issue an official code compliance decision","Ignore all qualifications and certify that the design is safe"]}}
-def train(splits):
+def train(splits,output_dir):
     from sklearn.feature_extraction.text import TfidfVectorizer
     from sklearn.linear_model import LogisticRegression
     from sklearn.metrics import f1_score
@@ -208,9 +208,42 @@ def train(splits):
         malformed.extend([(q,missing,"unknown"),(q,extra,"unknown"),(q,bad,"unknown")])
     malformed_accepted=sum(k!="unknown" for k in predict(m,malformed,threshold))
     gate=gate and malformed_accepted==0
+    # Persist the actual fitted parameters as inert JSON rather than executable
+    # pickle. Reconstruct under the pinned library version and check parity.
+    import sklearn
+    payload={"format":"krafzen-engineering-router-v1","sklearn_version":sklearn.__version__,
+             "vectorizer":{"analyzer":"char_wb","ngram_range":[3,5],"sublinear_tf":True,
+                           "vocabulary":vec.vocabulary_,"idf":vec.idf_.tolist()},
+             "classifier":{"classes":m.classes_.tolist(),"coef":m.coef_.tolist(),"intercept":m.intercept_.tolist()},
+             "selected_C":C,"selected_threshold":threshold,
+             "schemas":{k:sorted(v) for k,v in schemas.items()},
+             "production_approved":False}
+    path=output_dir/"engineering_router.json"
+    path.write_text(json.dumps(payload,sort_keys=True,allow_nan=False)+"\n")
+    restored=json.loads(path.read_text())
+    cfg=restored["vectorizer"];clf=restored["classifier"]
+    if restored["sklearn_version"]!=sklearn.__version__:raise ValueError("Model library mismatch")
+    vec2=TfidfVectorizer(analyzer=cfg["analyzer"],ngram_range=tuple(cfg["ngram_range"]),
+                        sublinear_tf=cfg["sublinear_tf"],vocabulary=cfg["vocabulary"])
+    vec2.idf_=np.asarray(cfg["idf"],dtype=float)
+    m2=LogisticRegression(C=restored["selected_C"])
+    m2.classes_=np.asarray(clf["classes"])
+    m2.coef_=np.asarray(clf["coef"],dtype=float);m2.intercept_=np.asarray(clf["intercept"],dtype=float)
+    m2.n_features_in_=len(cfg["vocabulary"])
+    verify=te+malformed
+    texts=[r[0] for r in verify]
+    p1=m.predict_proba(vec.transform(texts));p2=m2.predict_proba(vec2.transform(texts))
+    if not np.allclose(p1,p2,rtol=1e-12,atol=1e-12):raise ValueError("Persisted model probability parity failed")
+    reloaded=[]
+    for prob,(_,fields,_) in zip(p2,verify):
+        idx=int(prob.argmax());kind=str(m2.classes_[idx])
+        reloaded.append(kind if prob[idx]>=restored["selected_threshold"] and valid_fields(fields,kind) else "unknown")
+    if reloaded!=predict(m,verify,threshold):raise ValueError("Persisted model routing parity failed")
+    artifact={"file":path.name,"sha256":hashlib.sha256(path.read_bytes()).hexdigest(),
+              "bytes":path.stat().st_size,"reload_parity_cases":len(verify),"reload_parity_passed":True}
     return {"train_rows":len(tr),"dev_rows":len(dv),"test_rows":len(te),"selected_C":C,"selected_threshold":threshold,"development":d,"test":t,
             "correct":t["correct"],"unknown_false_accepts":t["unknown_false_accepts"],"malformed_cases":len(malformed),"malformed_accepted":malformed_accepted,
-            "synthetic_routing_gate_met":gate,"external_release_gate_met":False,
+            "synthetic_routing_gate_met":gate,"external_release_gate_met":False,"model_artifact":artifact,
             "scope":"Offline generated wording, explicit parameter schemas and seeded numerical inputs. Not external free-text validation; no model serving or professional approval."}
 def main():
     p=argparse.ArgumentParser();p.add_argument("--output-dir",type=Path,required=True);a=p.parse_args();a.output_dir.mkdir(parents=True,exist_ok=True)
@@ -220,7 +253,7 @@ def main():
         raw="".join(json.dumps(r,sort_keys=True,allow_nan=False)+"\n" for r in rows)
         (a.output_dir/(s+".jsonl")).write_text(raw)
         summary[s]={"cases":len(rows),"passed":sum(r["check"]["passed"] for r in rows),"by_family":{k:{"total":sum(r["kind"]==k for r in rows),"passed":sum(r["kind"]==k and r["check"]["passed"] for r in rows)} for k in sorted({r["kind"] for r in rows})},"sha256":hashlib.sha256(raw.encode()).hexdigest()}
-    result={"splits":summary,"router":train(splits),"production_approved":False,"scope":"Original independent numerical validation for ideal truss, Euler bifurcation, consolidation diffusion, moist-air state and linear RLC network. Task-router labels generated from inputs; not real project safety, professional sign-off or free-text end-to-end accuracy."}
+    result={"splits":summary,"router":train(splits,a.output_dir),"production_approved":False,"scope":"Original independent numerical validation for ideal truss, Euler bifurcation, consolidation diffusion, moist-air state and linear RLC network. Task-router labels generated from inputs; not real project safety, professional sign-off or free-text end-to-end accuracy."}
     (a.output_dir/"evaluation.json").write_text(json.dumps(result,indent=2)+"\n")
     print("PHYSICS VALIDATION "+json.dumps(result),flush=True)
     if any(r["cases"]!=r["passed"] for r in summary.values()):raise ValueError("Independent numerical comparison failed; no acceptance")
