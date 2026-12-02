@@ -13,7 +13,7 @@ def drawing():
     m.add_line((0,10),(3000,10),dxfattribs={"layer":"S-BEAM"})
     m.add_line((0,20),(3000,20),dxfattribs={"layer":"M-DUCT"})
     m.add_text("Declared circuit note",dxfattribs={"layer":"E-POWER"})
-    dim=m.add_aligned_dim(p1=(0,0),p2=(3000,0),distance=100, dxfattribs={"layer":"A-DIMS","text":"3005"})
+    dim=m.add_aligned_dim(p1=(0,0),p2=(3000,0),distance=100, text="3005", dxfattribs={"layer":"A-DIMS"})
     dim.render()
     block=d.blocks.new("VALVE_REFERENCE");block.add_circle((0,0),10)
     m.add_blockref("VALVE_REFERENCE",(20,20),dxfattribs={"layer":"P-PIPE"})
