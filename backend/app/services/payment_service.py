@@ -371,12 +371,50 @@ class PaymentService:
         if not isinstance(event, dict):
             raise ValueError("Malformed Dodo event")
         event_type = event.get("type")
-        if event_type != "payment.succeeded":
-            # Subscription state changes are not evidence of a settled invoice.
+        restrictive_events = {
+            "subscription.cancelled": "canceled",
+            "subscription.expired": "canceled",
+            "subscription.on_hold": "past_due",
+            "subscription.failed": "past_due",
+            "payment.failed": "past_due",
+        }
+        if event_type != "payment.succeeded" and event_type not in restrictive_events:
+            # Activation and renewal status alone never grant paid access.
             return {"status": "ignored", "event": event_type}
         data = event.get("data") or {}
         if not isinstance(data, dict):
             raise ValueError("Malformed Dodo payment data")
+
+        event_id = str(next((v for k, v in headers.items() if str(k).lower() == "webhook-id"), ""))
+        # The signed payload timestamp orders business events; the signature
+        # timestamp only proves freshness of a delivery/retry.
+        raw_time = event.get("timestamp")
+        try:
+            occurred_at = datetime.fromisoformat(str(raw_time).replace("Z", "+00:00"))
+            if occurred_at.tzinfo is None or occurred_at.timestamp() <= 0:
+                raise ValueError("Event timestamp must be offset-aware")
+        except (ValueError, TypeError, OverflowError) as exc:
+            raise ValueError("Dodo event has no valid occurrence timestamp") from exc
+        if occurred_at.timestamp() > time.time() + 300:
+            raise ValueError("Dodo event timestamp is in the future")
+        if event_type in restrictive_events:
+            metadata = data.get("metadata") or {}
+            if not isinstance(metadata, dict):
+                raise ValueError("Invalid Dodo account metadata")
+            user_id = str(metadata.get("user_id") or metadata.get("internal_user_id") or "")
+            subscription_id = str(data.get("subscription_id") or "")
+            if not subscription_id and event_type == "payment.failed":
+                return {"status": "ignored", "event": event_type}
+            if not subscription_id or not user_id:
+                raise ValueError("Dodo lifecycle event lacks account/subscription identity")
+            # The ledger checks the stored subscription identity, so a failure
+            # on an old subscription cannot revoke its replacement.
+            outcome = await subscription_service.apply_verified_payment_event(
+                provider="dodo", event_id=event_id, kind=restrictive_events[event_type],
+                resource_id=event_id, user_id=user_id, subscription_id=subscription_id,
+                customer_id=None, plan_name=None, billing_cycle=None, occurred_at=occurred_at,
+            )
+            return {"status": "success", "event": event_type, "outcome": outcome}
 
         product_id = str(data.get("product_id") or "")
         plan = None
@@ -405,13 +443,6 @@ class PaymentService:
         except (ValueError, TypeError) as exc:
             raise ValueError("Dodo payment has no positive paid amount") from exc
 
-        event_id = str(next(
-            (v for k, v in headers.items() if str(k).lower() == "webhook-id"), ""
-        ))
-        signed_at = next(
-            (v for k, v in headers.items() if str(k).lower() == "webhook-timestamp"), ""
-        )
-        occurred_at = datetime.fromtimestamp(int(signed_at), tz=UTC)
         outcome = await subscription_service.apply_verified_payment_event(
             provider="dodo",
             event_id=event_id,

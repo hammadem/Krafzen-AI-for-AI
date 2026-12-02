@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import json
 import time
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
@@ -58,6 +59,7 @@ def test_verify_dodo_signature_missing_headers():
 async def test_dodo_paid_event_is_forwarded_to_atomic_rpc():
     data = {
         "type": "payment.succeeded",
+        "timestamp": datetime.now(UTC).isoformat(),
         "data": {
             "product_id": "pdt_0NptIUxBB6ax8M2pe8Jc2",
             "payment_id": "pay_001",
@@ -98,6 +100,7 @@ async def test_dodo_paid_event_is_forwarded_to_atomic_rpc():
 async def test_dodo_ambiguous_payment_does_not_grant(case):
     data = {
         "type": "payment.succeeded",
+        "timestamp": datetime.now(UTC).isoformat(),
         "data": {
             "product_id": "pdt_0NptIUxBB6ax8M2pe8Jc2",
             "payment_id": "pay_001",
@@ -161,6 +164,7 @@ def test_dodo_webhook_endpoint_signature_rejected(client):
 async def test_paid_dodo_http_webhook_uses_rpc(client):
     data = {
         "type": "payment.succeeded",
+        "timestamp": datetime.now(UTC).isoformat(),
         "data": {
             "product_id": "pdt_0NptIUxBB6ax8M2pe8Jc2", "payment_id": "pay_http_001",
             "subscription_id": "sub_http_001", "total_amount": 14900,
@@ -183,3 +187,27 @@ async def test_paid_dodo_http_webhook_uses_rpc(client):
     assert response.status_code == 200
     assert response.json()["outcome"] == "applied"
     grant.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("event_type,kind", [
+    ("subscription.cancelled","canceled"), ("subscription.expired","canceled"),
+    ("subscription.on_hold","past_due"), ("subscription.failed","past_due"),
+    ("payment.failed","past_due"),
+])
+async def test_signed_dodo_lifecycle_uses_business_time(event_type,kind):
+    occurred=datetime.now(UTC)-timedelta(hours=1)
+    data={"type":event_type,"timestamp":occurred.isoformat(),"data":{
+        "subscription_id":"sub_known","metadata":{"user_id":"00000000-0000-0000-0000-000000000001"}}}
+    payload=json.dumps(data).encode()
+    stamp=str(int(time.time()))
+    headers={"webhook-id":"evt_lifecycle","webhook-timestamp":stamp,
+             "webhook-signature":generate_dodo_signature(payload,"evt_lifecycle",stamp)}
+    with patch.object(settings,"DODO_PAYMENTS_WEBHOOK_SECRET",SECRET), patch(
+        "app.services.payment_service.subscription_service.apply_verified_payment_event",
+        new_callable=AsyncMock,return_value="applied") as grant:
+        result=await payment_service.handle_dodo_webhook(payload,headers)
+    assert result["outcome"]=="applied"
+    assert grant.await_args.kwargs["kind"]==kind
+    assert grant.await_args.kwargs["occurred_at"]==occurred
+    assert grant.await_args.kwargs["resource_id"]=="evt_lifecycle"
