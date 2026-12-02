@@ -26,9 +26,16 @@ def main():
         # Forward relationship traversal, not the runtime's inverse traversal.
         # Count via explicit is_a predicate rather than runtime by_type lookup.
         for cls in sorted(CLASSES):
-            try:expected=sum(bool(e.is_a(cls)) for e in products)
-            except RuntimeError:continue
             req={"mode":"count","entity_class":cls}
+            # Schema availability is independently checked from the IFC schema
+            # declaration. An absent class must abstain, not be scored as zero.
+            schema=ifcopenshell.ifcopenshell_wrapper.schema_by_name(model.schema)
+            try:schema.declaration_by_name(cls)
+            except RuntimeError:
+                res=query_model(model,req)
+                record(rec,"unsupported_schema_abstention",req,[res.get("status"),res.get("match_count")],["unsupported_schema_class",None])
+                continue
+            expected=sum(bool(e.is_a(cls)) for e in products)
             try:actual=query_model(model,req)["match_count"]
             except (ValueError,RuntimeError):actual=None
             record(rec,"class_count",req,actual,expected)
@@ -91,6 +98,8 @@ def main():
     (out/"runtime_cases.json").write_text(json.dumps(cases,indent=2,allow_nan=False))
     (out/"runtime_evaluation.json").write_text(json.dumps(report,indent=2))
     print("REAL IFC RUNTIME "+json.dumps(report),flush=True)
+    for case in cases:
+        if not case["correct"]:print("RUNTIME MISMATCH "+json.dumps({k:case[k] for k in ("project","model","task","request","actual","expected")})[:1500],flush=True)
     source_evaluation(rows,manifest,out)
     # The report records failures without suppressing them. A nonzero exit
     # prevents an inaccurate implementation from receiving a green gate.
