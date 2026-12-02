@@ -2,7 +2,7 @@ name: Expanded independent engineering physics verification
 on:
   pull_request:
     branches: ['fix/**']
-    paths: ['backend/scripts/verify_expanded_physics.py','.github/workflows/expanded-engineering-physics.yml']
+    paths: ['backend/scripts/verify_expanded_physics.py','backend/app/services/engineering_physics_runtime.py','backend/app/services/engineering_calculations.py','.github/workflows/expanded-engineering-physics.yml']
   workflow_dispatch:
 permissions:
   contents: read
