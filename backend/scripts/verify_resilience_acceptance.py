@@ -135,7 +135,9 @@ def main():
     parts=urlsplit(dsn);target_dsn=urlunsplit((parts.scheme,parts.netloc,"/"+target,"",""))
     with TemporaryDirectory(prefix="krafzen-local-backup-") as tmp:
         archive=Path(tmp)/"database.dump"
-        pg_command("pg_dump",["--format=custom","--no-owner","--file",str(archive)],tmp,parts.path.lstrip("/"))
+        pg_command("pg_dump",["--format=custom","--no-owner","--exclude-table-data=vault.secrets","--file",str(archive)],tmp,parts.path.lstrip("/"))
+        # Managed Vault key custody is outside this application-data drill.
+        # Never treat ciphertext restoration as verified secret recovery.
         assert archive.stat().st_size>0
         con=psycopg2.connect(dsn);con.autocommit=True
         try:
@@ -148,7 +150,7 @@ def main():
                         cur.execute("SELECT project_id FROM public.jobs WHERE id=%s",(jid,));assert str(cur.fetchone()[0])==pid
                     for item,record,raw,statuses in uploads:
                         cur.execute("SELECT project_id,size_bytes FROM public.files WHERE id=%s",(record["id"],));p,size=cur.fetchone();assert str(p)==item[2] and int(size)==len(raw)
-                note("actual logical PostgreSQL backup and isolated database restore",projects=12,jobs=12,files=4,archive_bytes=archive.stat().st_size,archive_sha256=sha256(archive.read_bytes()).hexdigest())
+                note("actual application database backup and isolated restore",excluded_table_data=["vault.secrets"],managed_secret_recovery_verified=False,projects=12,jobs=12,files=4,archive_bytes=archive.stat().st_size,archive_sha256=sha256(archive.read_bytes()).hexdigest())
             finally:
                 with con.cursor() as cur:cur.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(target)))
         finally:con.close()
