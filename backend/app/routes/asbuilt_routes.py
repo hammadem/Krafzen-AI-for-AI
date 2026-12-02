@@ -37,6 +37,7 @@ class CompareRequest(BaseModel):
     revised_file_id: UUID
     alignment: ManualAlignment | None = None
     drawing_format: Literal["dxf", "pdf"] = "dxf"
+    automatic_registration: bool = False
 
 
 async def _owned_project(project_id: str, user: dict) -> dict:
@@ -94,7 +95,9 @@ async def compare_project_drawings(
         raise HTTPException(status_code=422, detail="Select two different imported drawings")
     if request.alignment is not None and not request.alignment.same_reference_point_confirmed:
         raise HTTPException(status_code=422, detail="Common drawing reference point confirmation is required")
-    if request.drawing_format == "pdf" and request.alignment is not None:
+    if request.automatic_registration and request.alignment is not None:
+        raise HTTPException(status_code=422,detail="Choose automatic or manual registration")
+    if request.drawing_format == "pdf" and (request.alignment is not None or request.automatic_registration):
         raise HTTPException(status_code=422, detail="Manual DXF alignment is not supported for PDF pages")
     await _owned_project(pid, user)
     if request.drawing_format == "pdf":
@@ -110,6 +113,7 @@ async def compare_project_drawings(
                 lambda: compare_pdf_bytes(original, revised) if request.drawing_format == "pdf" else compare_dxf_bytes(
                     original, revised,
                     alignment=request.alignment.model_dump() if request.alignment else None,
+                    automatic_registration=request.automatic_registration,
                 )
             ),
             timeout=45,
