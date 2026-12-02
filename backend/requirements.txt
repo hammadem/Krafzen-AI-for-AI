@@ -52,3 +52,5 @@ stripe>=8.0.0
 psycopg2-binary==2.9.10
 psycopg2-binary>=2.9.9
 pypdf==7.1.1  # Structured PDF validation and bounded text extraction
+
+pypdfium2==5.15.2  # PDFium page raster comparison; Apache-2.0/BSD-3-Clause bindings

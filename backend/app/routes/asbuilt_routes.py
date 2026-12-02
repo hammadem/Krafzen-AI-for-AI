@@ -1,6 +1,7 @@
 """Authenticated, project-bound DXF as-built comparisons with persisted results."""
 import asyncio
 from uuid import UUID
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.concurrency import run_in_threadpool
@@ -13,6 +14,7 @@ from app.middlewares.auth import require_auth
 from app.services.engineering_activity import saved_with_activity,record_engineering_activity
 from app.services.asbuilt_service import MAX_DXF_BYTES, compare_dxf_bytes
 from app.services.asbuilt_pdf_service import generate_asbuilt_comparison_pdf
+from app.services.asbuilt_pdf_visual_service import compare_pdf_bytes
 from app.utils.storage_service import storage_service
 
 router = APIRouter(prefix="/asbuilt", tags=["As-Built"])
@@ -34,6 +36,7 @@ class CompareRequest(BaseModel):
     original_file_id: UUID
     revised_file_id: UUID
     alignment: ManualAlignment | None = None
+    drawing_format: Literal["dxf", "pdf"] = "dxf"
 
 
 async def _owned_project(project_id: str, user: dict) -> dict:
@@ -49,12 +52,12 @@ async def _owned_project(project_id: str, user: dict) -> dict:
     return project
 
 
-async def _read_dxf(file_id: str, project_id: str, user: dict) -> bytes:
+async def _read_dxf(file_id: str, project_id: str, user: dict, drawing_format: str = "dxf") -> bytes:
     file = await get_file(file_id, user)
     if not file or str(file.get("project_id") or "") != project_id:
         raise HTTPException(status_code=404, detail="Owned drawing not found in this project")
-    if str(file.get("file_type") or "").lower() != "dxf":
-        raise HTTPException(status_code=415, detail="Only imported DXF drawings can be compared")
+    if str(file.get("file_type") or "").lower() != drawing_format:
+        raise HTTPException(status_code=415, detail="Both drawings must match the selected comparison format")
     path = file.get("path")
     client, bucket, region = storage_service.resolve_target_bucket_and_client(None)
     prefix = f"{user['user_id']}/{project_id}/"
@@ -88,17 +91,23 @@ async def compare_project_drawings(
     original_id = str(request.original_file_id)
     revised_id = str(request.revised_file_id)
     if original_id == revised_id:
-        raise HTTPException(status_code=422, detail="Select two different imported DXF files")
+        raise HTTPException(status_code=422, detail="Select two different imported drawings")
     if request.alignment is not None and not request.alignment.same_reference_point_confirmed:
         raise HTTPException(status_code=422, detail="Common drawing reference point confirmation is required")
+    if request.drawing_format == "pdf" and request.alignment is not None:
+        raise HTTPException(status_code=422, detail="Manual DXF alignment is not supported for PDF pages")
     await _owned_project(pid, user)
-    original = await _read_dxf(original_id, pid, user)
-    revised = await _read_dxf(revised_id, pid, user)
+    if request.drawing_format == "pdf":
+        original = await _read_dxf(original_id, pid, user, "pdf")
+        revised = await _read_dxf(revised_id, pid, user, "pdf")
+    else:
+        original = await _read_dxf(original_id, pid, user)
+        revised = await _read_dxf(revised_id, pid, user)
 
     try:
         result = await asyncio.wait_for(
             run_in_threadpool(
-                lambda: compare_dxf_bytes(
+                lambda: compare_pdf_bytes(original, revised) if request.drawing_format == "pdf" else compare_dxf_bytes(
                     original, revised,
                     alignment=request.alignment.model_dump() if request.alignment else None,
                 )
