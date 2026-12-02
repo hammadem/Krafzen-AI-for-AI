@@ -189,7 +189,7 @@ async def update_role_member(workspace_id: str, target_user_id: str, new_role: s
     if not _valid_uuid(workspace_id) or not _valid_uuid(target_user_id):
         raise HTTPException(status_code=400, detail={"error": "Invalid ID format"})
     
-    if new_role not in ("admin", "member", "viewer"):
+    if new_role not in ("admin", "member", "project_manager", "architect", "engineer", "bim_coordinator", "reviewer", "viewer"):
         raise HTTPException(status_code=400, detail={"error": "Invalid role"})
     
     try:

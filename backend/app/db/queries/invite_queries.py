@@ -18,7 +18,7 @@ from app.utils.validators import _valid_uuid
 async def create_invite(workspace_id: str, email: str, role: str, user_id: str) -> dict[str, Any] | None:
     if not _valid_uuid(workspace_id):
         raise HTTPException(status_code=400, detail={"error": "Invalid workspace_id"})
-    if role not in ("admin", "member", "viewer"):
+    if role not in ("admin", "member", "project_manager", "architect", "engineer", "bim_coordinator", "reviewer", "viewer"):
        raise HTTPException(status_code=400, detail={"error": "Invalid role"})
 
     try:

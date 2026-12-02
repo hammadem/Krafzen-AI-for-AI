@@ -82,6 +82,11 @@ export default function MembersList({
                                     <SelectGroup>
                                         <SelectItem value="admin">Admin</SelectItem>
                                         <SelectItem value="member">Member</SelectItem>
+                                        <SelectItem value="project_manager">Project Manager</SelectItem>
+                            <SelectItem value="architect">Architect</SelectItem>
+                            <SelectItem value="engineer">Engineer</SelectItem>
+                            <SelectItem value="bim_coordinator">Bim Coordinator</SelectItem>
+                            <SelectItem value="reviewer">Reviewer</SelectItem>
                                         <SelectItem value="viewer">Viewer</SelectItem>
                                     </SelectGroup>
                                 </SelectContent>
