@@ -1,0 +1,29 @@
+name: Independent engineering drawing and native gold validation
+on:
+  pull_request:
+    branches: ['fix/**']
+    paths: ['backend/scripts/acquire_engiworld.py','.github/workflows/engiworld-independent.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  acquire-verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      HF_HUB_DISABLE_TELEMETRY: '1'
+      OMP_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install requests==2.32.3 huggingface-hub==0.36.2 pillow==11.3.0 cadquery==2.6.1
+      - run: python backend/scripts/acquire_engiworld.py --output-dir /tmp/engiworld
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: independent-engineering-drawing-reference-evidence
+          path: /tmp/engiworld/
+          retention-days: 14
+          if-no-files-found: error
