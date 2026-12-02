@@ -893,6 +893,18 @@ def main():
             assert any(x["id"]==result["id"] for x in check(client.get(base+"/asbuilt/projects/"+p+"/comparisons",headers=headers)).json())
             pdf(client.get(base+"/asbuilt/comparisons/"+result["id"]+"/report.pdf",headers=headers))
             note("A/D","Aligned comparison, expected geometry difference, saved history and parsed PDF")
+            comment_path=base+"/asbuilt/comparisons/"+result["id"]+"/comments"
+            comment=check(client.post(comment_path,headers=headers,json={"body":"QA review: remeasure revised drawing"}),201).json()
+            assert comment["audit_recorded"] is True
+            assert any(x["id"]==comment["id"] for x in check(client.get(comment_path,headers=headers)).json())
+            check(client.post(comment_path,headers=headers,json={"body":"   "}),422)
+            assert client.get(comment_path,headers=other).status_code in (403,404)
+            assert client.post(comment_path,headers=other,json={"body":"Forbidden"}).status_code in (403,404)
+            report=client.get(base+"/asbuilt/comparisons/"+result["id"]+"/report.pdf",headers=headers)
+            pdf(report)
+            assert "QA review: remeasure revised drawing" in "\n".join(page.extract_text() or "" for page in PdfReader(io.BytesIO(report.content)).pages)
+            note("As-built comments","Actual saved review comment, audit, tenant isolation and parsed report evidence")
+
             from reportlab.pdfgen import canvas as pdf_canvas
             from zipfile import ZipFile
             def fixture_pdf(label):

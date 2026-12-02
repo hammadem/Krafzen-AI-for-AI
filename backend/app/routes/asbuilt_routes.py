@@ -96,7 +96,9 @@ async def compare_project_drawings(
         raise HTTPException(status_code=422, detail="Common drawing reference point confirmation is required")
     if request.drawing_format == "pdf" and request.alignment is not None:
         raise HTTPException(status_code=422, detail="Manual DXF alignment is not supported for PDF pages")
-    await _owned_project(pid, user)
+    project = await _owned_project(pid, user)
+    if project.get('archived_at'):
+        raise HTTPException(status_code=409, detail='Restore project before creating a comparison')
     if request.drawing_format == "pdf":
         original = await _read_dxf(original_id, pid, user, "pdf")
         revised = await _read_dxf(revised_id, pid, user, "pdf")
@@ -183,6 +185,50 @@ async def read_saved_comparison(
     return row
 
 
+class ReviewComment(BaseModel):
+    body: str = Field(min_length=1,max_length=4000)
+
+
+async def _load_review_comments(comparison_id: str, user: dict, limit: int, offset: int = 0):
+    try:
+        response = await run_in_threadpool(lambda: db.table("asbuilt_review_comments")
+            .select("id,comparison_id,created_by,body,created_at")
+            .eq("comparison_id",comparison_id).eq("created_by",user["user_id"])
+            .order("created_at").order("id").range(offset,offset+limit-1).execute())
+    except Exception as exc:
+        raise HTTPException(status_code=503,detail="Saved review comments unavailable") from exc
+    if response is None or response.data is None:
+        raise HTTPException(status_code=503,detail="Saved review comments unavailable")
+    return response.data
+
+
+@router.get("/comparisons/{comparison_id}/comments")
+async def list_comparison_comments(comparison_id: UUID, limit: int=Query(50,ge=1,le=100),
+                                   offset: int=Query(0,ge=0,le=10000), user: dict=Depends(require_auth)):
+    await read_saved_comparison(comparison_id,user=user)
+    return await _load_review_comments(str(comparison_id),user,limit,offset)
+
+
+@router.post("/comparisons/{comparison_id}/comments",status_code=201)
+async def create_comparison_comment(comparison_id: UUID, payload: ReviewComment,user: dict=Depends(require_auth)):
+    record=await read_saved_comparison(comparison_id,user=user)
+    project=await _owned_project(str(record["project_id"]),user)
+    if project.get("archived_at"):
+        raise HTTPException(status_code=409,detail="Restore project before adding a review comment")
+    if not payload.body.strip():
+        raise HTTPException(status_code=422,detail="Enter a review comment")
+    try:
+        response=await run_in_threadpool(lambda: db.table("asbuilt_review_comments").insert({
+            "comparison_id":str(comparison_id),"created_by":user["user_id"],"body":payload.body.strip()
+        }).execute())
+    except Exception as exc:
+        raise HTTPException(status_code=503,detail="Review comment could not be saved") from exc
+    if not response or not response.data:
+        raise HTTPException(status_code=503,detail="Review comment was not saved")
+    return await saved_with_activity(user,response.data[0],action="asbuilt.comment_created",
+        entity_type="asbuilt_comment",project_id=record["project_id"],metadata={"comparison_id":str(comparison_id)})
+
+
 @router.get("/comparisons/{comparison_id}/report.pdf")
 async def download_saved_comparison_pdf(
     comparison_id: UUID,
@@ -194,6 +240,10 @@ async def download_saved_comparison_pdf(
     guard; no user-supplied report body or invented field observations.
     """
     record = await read_saved_comparison(comparison_id, user=user)
+    comments = await _load_review_comments(str(comparison_id),user,101)
+    if len(comments)>100:
+        raise HTTPException(status_code=409,detail='Report exceeds 100 comments; use scoped review history')
+    record = {**record,'review_comments':comments}
     try:
         content = await asyncio.wait_for(
             run_in_threadpool(generate_asbuilt_comparison_pdf, record),

@@ -78,6 +78,7 @@ async def test_download_pdf_reuses_owned_saved_record_and_sends_pdf():
             asbuilt_routes, "read_saved_comparison",
             AsyncMock(return_value=record),
         ) as owned,
+        patch.object(asbuilt_routes, "_load_review_comments", AsyncMock(return_value=[])),
         patch.object(asbuilt_routes, "run_in_threadpool", inline),
     ):
         response = await asbuilt_routes.download_saved_comparison_pdf(
@@ -119,6 +120,7 @@ async def test_invalid_stored_result_returns_409_not_a_pdf():
         patch.object(
             asbuilt_routes, "read_saved_comparison", AsyncMock(return_value=record)
         ),
+        patch.object(asbuilt_routes, "_load_review_comments", AsyncMock(return_value=[])),
         patch.object(asbuilt_routes, "run_in_threadpool", inline),
     ):
         with pytest.raises(HTTPException) as exc:
@@ -126,3 +128,15 @@ async def test_invalid_stored_result_returns_409_not_a_pdf():
                 UUID(COMPARISON), user=USER
             )
     assert exc.value.status_code == 409
+
+
+def test_report_contains_persisted_comment_and_rejects_mismatched_reference():
+    from io import BytesIO
+    from pypdf import PdfReader
+    record = _saved_record()
+    record["review_comments"]=[{"comparison_id":COMPARISON,"created_by":USER["user_id"],"created_at":"2026-12-02T00:00:00Z","body":"Review the revised clearance."}]
+    content=generate_asbuilt_comparison_pdf(record)
+    assert "Review the revised clearance." in "\n".join(page.extract_text() or "" for page in PdfReader(BytesIO(content)).pages)
+    record["review_comments"][0]["comparison_id"]=PROJECT
+    with pytest.raises(ValueError):
+        generate_asbuilt_comparison_pdf(record)

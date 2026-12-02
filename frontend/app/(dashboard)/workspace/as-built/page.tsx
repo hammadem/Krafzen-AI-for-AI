@@ -7,7 +7,7 @@ import { useAuth } from "@/context/AuthContext";
 import AsBuiltDifferenceOverlay, { type AsBuiltPreview } from "@/components/asbuilt/AsBuiltDifferenceOverlay";
 import {
     createAsBuiltComparison, getAsBuiltComparisons, getAsBuiltComparisonPdf, getAllProjects,
-    getAllJobs, getAllFiles,
+    getAllJobs, getAllFiles, getAsBuiltReviewComments, createAsBuiltReviewComment,
 } from "@/lib/api/api";
 
 type Project = { id: string; input_text?: string | null };
@@ -49,6 +49,11 @@ export default function AsBuiltPage() {
     const [revised, setRevised] = useState("");
     const [history, setHistory] = useState<Comparison[]>([]);
     const [selected, setSelected] = useState<Comparison | null>(null);
+    const [comments,setComments]=useState<{id:string;body:string;created_at:string;created_by:string}[]>([]);
+    const [commentBody,setCommentBody]=useState("");
+    const [commentBusy,setCommentBusy]=useState(false);
+    const [commentPage,setCommentPage]=useState(0);
+    const [commentRefresh,setCommentRefresh]=useState(0);
     const [loading, setLoading] = useState(false);
     const [running, setRunning] = useState(false);
     const [downloadingPdf, setDownloadingPdf] = useState(false);
@@ -122,6 +127,28 @@ export default function AsBuiltPage() {
         return () => { active = false; };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [user?.access_token, project, refresh, drawingFormat]);
+
+    useEffect(() => {
+        setComments([]);
+        if(!user?.access_token || !selected?.id) return;
+        let active=true;
+        void getAsBuiltReviewComments(user,selected.id,commentPage*50).then(response=>{
+            fail(response);
+            if(active)setComments(list<{id:string;body:string;created_at:string;created_by:string}>(response.data));
+        }).catch(err=>{if(active)setError(err instanceof Error?err.message:"Comments unavailable");});
+        return()=>{active=false;};
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    },[user?.access_token,selected?.id,commentPage,commentRefresh]);
+    useEffect(()=>{setCommentBody("");setCommentPage(0);},[selected?.id]);
+    async function saveComment(){
+        if(!user||!selected||commentBusy||!commentBody.trim())return;
+        setCommentBusy(true);setError(null);
+        try{
+            const response=await createAsBuiltReviewComment(user,selected.id,commentBody.trim());
+            fail(response);setCommentBody("");setCommentRefresh(v=>v+1);
+        }catch(err){setError(err instanceof Error?err.message:"Comment not saved");}
+        finally{setCommentBusy(false);}
+    }
 
     async function compare() {
         if (!user || !project || !original || !revised || original === revised || running) return;
@@ -295,7 +322,7 @@ export default function AsBuiltPage() {
                             <h2 className="font-semibold">Saved comparisons ({history.length})</h2>
                             {history.length === 0 && <p className="text-sm text-slate-400">No saved comparisons for this project yet.</p>}
                             {history.map((record) => (
-                                <button type="button" key={record.id} onClick={() => setSelected(record)}
+                                <button type="button" key={record.id} disabled={commentBusy} onClick={() => setSelected(record)}
                                     className={`block w-full rounded-lg border p-3 text-left text-sm ${selected?.id === record.id ? "border-emerald-300" : "border-white/10"}`}>
                                     {record.created_at || record.id} — {record.result.method === "pdf_page_visual_diff_v1" ? "PDF pages" : "DXF entities"} — +{record.result.added_count} / −{record.result.removed_count}
                                 </button>
@@ -348,6 +375,14 @@ export default function AsBuiltPage() {
                                     </div>
                                 ))}
                                 </>}
+                                <div className="space-y-3 border-t border-white/10 pt-4">
+                                    <h3 className="font-semibold">Saved review comments</h3>
+                                    {comments.map(comment=><div key={comment.id} className="border-b border-white/10 py-2"><p className="whitespace-pre-wrap text-sm">{comment.body}</p><p className="text-xs text-slate-400">{comment.created_at} · {comment.created_by}</p></div>)}
+                                    <div className="flex gap-3 text-xs"><button disabled={commentPage===0||commentBusy} onClick={()=>setCommentPage(v=>v-1)}>Previous</button><span>Page {commentPage+1}</span><button disabled={comments.length<50||commentBusy} onClick={()=>setCommentPage(v=>v+1)}>Next</button></div>
+                                    <textarea aria-label="As-built review comment" className="w-full rounded border border-white/20 bg-slate-900 p-2" value={commentBody} maxLength={4000} disabled={commentBusy} onChange={e=>setCommentBody(e.target.value)}/>
+                                    <button type="button" className="rounded bg-emerald-300 px-3 py-2 text-slate-950 disabled:opacity-40" disabled={commentBusy||!commentBody.trim()} onClick={()=>void saveComment()}>Save review comment</button>
+                                    <p className="text-xs text-slate-400">Comments are user observations, not independently verified engineering findings. Saved comments appear in PDF reports.</p>
+                                </div>
                             </section>
                         )}
                     </>

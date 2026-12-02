@@ -604,6 +604,13 @@ export async function getAsBuiltComparisons(user: User | null, projectId: string
 }
 
 
+export async function getAsBuiltReviewComments(user: User | null, comparisonId: string, offset=0) {
+    return apiClient("GET",`/api/v1/asbuilt/comparisons/${encodeURIComponent(comparisonId)}/comments?limit=50&offset=${offset}`,user);
+}
+export async function createAsBuiltReviewComment(user: User | null, comparisonId: string, body: string) {
+    return apiClient("POST",`/api/v1/asbuilt/comparisons/${encodeURIComponent(comparisonId)}/comments`,user,{body});
+}
+
 /** Download a verified, persisted as-built comparison as a factual PDF. */
 export async function getAsBuiltComparisonPdf(
     user: User | null,
