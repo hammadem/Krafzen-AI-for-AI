@@ -41,8 +41,10 @@ def scanner_status():
                 pass
             _cache=(now,result)
             return dict(result)
+        from app.services.scanner_capacity import local_scanner_capacity_insufficient
+        insufficient=local_scanner_capacity_insufficient()
         binary=shutil.which(os.getenv("CLAMSCAN_CMD","clamscan"))
-        result={"scanner_binary_detected":bool(binary),"scanner_signature_metadata_current":False}
+        result={"scanner_binary_detected":bool(binary),"scanner_signature_metadata_current":False,"local_scanner_capacity_insufficient":insufficient}
         if binary:
             try:
                 version=subprocess.run([binary,"--version"],capture_output=True,text=True,timeout=3,check=False,

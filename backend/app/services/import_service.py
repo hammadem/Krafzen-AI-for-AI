@@ -46,6 +46,9 @@ def _scan_file(path: Path) -> None:
         finally:
             _scan_slot.release()
         return
+    from app.services.scanner_capacity import local_scanner_capacity_insufficient
+    if local_scanner_capacity_insufficient():
+        raise HTTPException(status_code=503, detail="Local scanner memory capacity is insufficient; approved private scanner required.")
     scanner = shutil.which(os.getenv("CLAMSCAN_CMD", "clamscan"))
     if not scanner:
         raise HTTPException(

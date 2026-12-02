@@ -34,6 +34,10 @@ REQUIRED = {
     "ada_assessment_schema": ("compliance_assessments", "id"),
     "field_photo_schema": ("field_photos", "id"),
     "bim_spatial_screen_schema": ("bim_spatial_screenings", "id"),
+    "bim_validation_schema": ("bim_model_validations", "id"),
+    "assignment_schema": ("project_assignments", "id,workspace_id,assignee_id,status"),
+    "notification_preference_schema": ("notification_preferences", "user_id,billing"),
+    "notification_event_schema": ("notifications", "id,event_key"),
 }
 
 
