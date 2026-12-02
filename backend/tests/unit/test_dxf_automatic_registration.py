@@ -14,7 +14,7 @@ def drawing(revised=False,wrong=False,sparse=False):
     for i,(x,y) in enumerate([(0,0),(4,0),(1,3),(5,4),(2,6)][:3 if sparse else 5]):
         if wrong and i==4:x+=1
         m.add_circle(pos(x,y),(.1+i*.1)*(1000 if revised else 1),dxfattribs={"layer":"REFERENCE"})
-    m.add_line(pos(0,1),pos(4,1),dxfattribs={"layer":"WALL"})
+    if not sparse:m.add_line(pos(0,1),pos(4,1),dxfattribs={"layer":"WALL"})
     if revised:m.add_line(pos(2,2),pos(3,2),dxfattribs={"layer":"WALL"})
     b=StringIO();doc.write(b);return b.getvalue().encode()
 
@@ -63,3 +63,11 @@ def test_line_only_registration_and_evidence():
 def test_line_only_registration_rejects_wrong_orientation_and_repeated_lengths():
     with pytest.raises(ValueError):compare_dxf_bytes(line_drawing(),line_drawing(True,wrong=True),automatic_registration=True)
     with pytest.raises(ValueError):compare_dxf_bytes(line_drawing(duplicate=True),line_drawing(True,duplicate=True),automatic_registration=True)
+
+
+def test_mixed_landmark_fallback():
+    from app.services.dxf_automatic_registration import fit_registration
+    from collections import Counter
+    old=Counter({("CIRCLE","R",(0,0,0),.1):1,("CIRCLE","R",(4,0,0),.2):1,("CIRCLE","R",(1,3,0),.3):1,("LINE","R",(1,0,0),(3,2,0)):1})
+    result=fit_registration(old,old,6,6)
+    assert result["landmark_entity_types"]==["CIRCLE","LINE"]
