@@ -893,6 +893,66 @@ def main():
             assert any(x["id"]==result["id"] for x in check(client.get(base+"/asbuilt/projects/"+p+"/comparisons",headers=headers)).json())
             pdf(client.get(base+"/asbuilt/comparisons/"+result["id"]+"/report.pdf",headers=headers))
             note("A/D","Aligned comparison, expected geometry difference, saved history and parsed PDF")
+            from reportlab.pdfgen import canvas as pdf_canvas
+            from zipfile import ZipFile
+            def fixture_pdf(label):
+                output=io.BytesIO()
+                drawing_pdf=pdf_canvas.Canvas(output,pagesize=(200,200))
+                drawing_pdf.drawString(20,150,label)
+                drawing_pdf.showPage()
+                drawing_pdf.save()
+                return output.getvalue()
+            def import_document(name,raw,mime):
+                record=check(client.post(base+"/files/import-document",headers=headers,
+                    data={"job_id":j},files={"upload":(name,raw,mime)}),201).json()
+                assert record["file_type"]==name.rsplit(".",1)[-1]
+                assert record["import_metadata"]["malware_scan_completed"] is True
+                assert record["import_metadata"]["format"]==record["file_type"]
+                return record["id"]
+            pdf_a=import_document("original.pdf",fixture_pdf("Revision A"),"application/pdf")
+            pdf_b=import_document("revised.pdf",fixture_pdf("Revision B"),"application/pdf")
+            payload={"project_id":p,"original_file_id":pdf_a,"revised_file_id":pdf_b,"drawing_format":"pdf"}
+            comparison=check(client.post(base+"/asbuilt/compare",headers=headers,json=payload),201).json()
+            assert comparison["result"]["changed_count"]==1
+            assert comparison["result"]["pages"][0]["changed_pixels"]>0
+            assert comparison["result"]["comparison_complete"] is False
+            assert comparison["audit_recorded"]
+            report_path=base+"/asbuilt/comparisons/"+comparison["id"]+"/report.pdf"
+            pdf(client.get(report_path,headers=headers))
+            check(client.get(report_path,headers=other),404)
+            assert any(x["id"]==comparison["id"] for x in check(client.get(base+"/asbuilt/projects/"+p+"/comparisons",headers=headers)).json())
+            assert client.post(base+"/asbuilt/compare",headers=other,json=payload).status_code in (403,404)
+            check(client.post(base+"/asbuilt/compare",headers=headers,json={**payload,"revised_file_id":a}),415)
+            note("As-built PDF","Actual scanned PDF pair, raster changes, saved source evidence, PDF report and tenant denial")
+            # Standards-based OOXML fixtures, using only the standard library.
+            # No heavyweight test-only office dependencies on the deployed backend.
+            doc_buffer=io.BytesIO()
+            with ZipFile(doc_buffer,"w") as archive:
+                archive.writestr("[Content_Types].xml", '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
+                archive.writestr("_rels/.rels", '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
+                archive.writestr("word/document.xml", '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Engineering inspection record</w:t></w:r></w:p><w:sectPr/></w:body></w:document>')
+            sheet_buffer=io.BytesIO()
+            with ZipFile(sheet_buffer,"w") as archive:
+                archive.writestr("[Content_Types].xml", '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>')
+                archive.writestr("_rels/.rels", '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>')
+                archive.writestr("xl/workbook.xml", '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Quantities" sheetId="1" r:id="rId1"/></sheets></workbook>')
+                archive.writestr("xl/_rels/workbook.xml.rels", '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>')
+                archive.writestr("xl/worksheets/sheet1.xml", '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Element</t></is></c><c r="B1" t="inlineStr"><is><t>Length_mm</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>Wall</t></is></c><c r="B2"><v>1000</v></c></row></sheetData></worksheet>')
+            zip_buffer=io.BytesIO()
+            with ZipFile(zip_buffer,"w") as archive:
+                archive.writestr("inspection.txt","Inspection fixture")
+            for name,raw,mime in [
+                ("inspection.docx",doc_buffer.getvalue(),"application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+                ("quantities.xlsx",sheet_buffer.getvalue(),"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+                ("quantities.csv",b"Element,Length_mm\nWall,1000\n","text/csv"),
+                ("inspection.zip",zip_buffer.getvalue(),"application/zip")]:
+                imported=import_document(name,raw,mime)
+                denied=client.get(base+"/files/"+imported,headers=other)
+                assert denied.status_code in (403,404)
+            check(client.post(base+"/files/import-document",headers=headers,data={"job_id":j},
+                files={"upload":("corrupt.pdf",b"not a PDF","application/pdf")}),422)
+            note("Document imports","Real scanned PDF, DOCX, XLSX, CSV and ZIP imports with metadata persistence and access checks; corrupt PDF rejected")
+
             assert result["audit_recorded"]
             events=check(client.get(base+"/dashboard/activity",headers=headers,params={"project_id":p,"limit":100})).json()["events"]
             assert any(e["action"]=="asbuilt.comparison_created" and e["entity_id"]==result["id"] for e in events)

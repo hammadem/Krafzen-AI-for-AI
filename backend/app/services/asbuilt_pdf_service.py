@@ -36,6 +36,10 @@ def _validate_saved_record(record: dict) -> dict:
             raise ValueError("Saved comparison is missing required project/file references")
     result = record["result"]
     method = result.get("method")
+    if method == "pdf_page_visual_diff_v1":
+        from app.services.asbuilt_pdf_visual_report import validate_pdf_result
+        validate_pdf_result(result)
+        return result
     if method not in (
         "exact_coordinate_entity_diff_v1",
         "manual_translation_entity_diff_v2",
@@ -157,7 +161,8 @@ def generate_asbuilt_comparison_pdf(record: dict) -> bytes:
 
     pdf.setTitle("KRAFZEN As-Built Drawing Comparison - Not Field Verified")
     pdf.setAuthor("KRAFZEN AI")
-    line("AS-BUILT DXF DRAWING DIFFERENCE REPORT", 14, True)
+    is_pdf = result["method"] == "pdf_page_visual_diff_v1"
+    line("AS-BUILT PDF PAGE DIFFERENCE REPORT" if is_pdf else "AS-BUILT DXF DRAWING DIFFERENCE REPORT", 14, True)
     line("Stored comparison: " + record["id"])
     line("Project: " + record["project_id"])
     line("Original drawing: " + record["original_file_id"])
@@ -171,9 +176,24 @@ def generate_asbuilt_comparison_pdf(record: dict) -> bytes:
         line("Manual revised anchor XY: " + str(alignment["revised_anchor_xy"]))
         line("User-asserted translation XY: " + str(alignment["revised_translation_xy"]))
         line("Alignment was NOT independently verified; no rotation or scale correction.")
-    line("DXF INSUNITS code: " + str(result["insunits"]))
+    if not is_pdf:
+        line("DXF INSUNITS code: " + str(result["insunits"]))
     line("Original file SHA-256: " + result["source_hash_sha256"])
     line("Revised file SHA-256: " + result["revised_hash_sha256"])
+
+    if is_pdf:
+        section("Rendered page comparison")
+        line(f"Original pages: {result['original_page_count']}  Revised pages: {result['revised_page_count']}")
+        for page in result["pages"]:
+            line(f"Page {page['page']}: {page['status']}")
+            if "changed_fraction" in page:
+                line(f"Changed pixels: {page['changed_pixels']} ({page['changed_fraction']:.4%}); bounding box: {page['difference_bbox_pixels']}")
+        section("Interpretation and restrictions")
+        line(result["limitations"])
+        line("Status: REQUIRES REVIEW BY A QUALIFIED PROFESSIONAL.", 10, True)
+        page_footer()
+        pdf.save()
+        return out.getvalue()
 
     section("Supported modelspace geometry counts")
     line("Original: " + str(result["original_supported_count"]) +

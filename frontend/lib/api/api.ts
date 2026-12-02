@@ -585,12 +585,14 @@ export async function createAsBuiltComparison(
     projectId: string,
     originalFileId: string,
     revisedFileId: string,
-    alignment?: AsBuiltManualAlignment
+    alignment?: AsBuiltManualAlignment,
+    drawingFormat: "dxf" | "pdf" = "dxf"
 ) {
     return apiClient("POST", "/api/v1/asbuilt/compare", user, {
         project_id: projectId,
         original_file_id: originalFileId,
         revised_file_id: revisedFileId,
+        drawing_format: drawingFormat,
         ...(alignment ? { alignment } : {}),
     });
 }

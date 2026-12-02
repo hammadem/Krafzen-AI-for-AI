@@ -17,6 +17,7 @@ type Comparison = {
     id: string; created_at?: string; original_file_id: string; revised_file_id: string;
     result: {
         method: string; insunits: number; added_count: number; removed_count: number;
+        changed_count?: number; pages?: { page: number; status: string; changed_fraction?: number; difference_bbox_pixels?: number[] | null }[];
         alignment?: { kind: string; original_anchor_xy: number[]; revised_anchor_xy: number[]; revised_translation_xy: number[] } | null;
         preview?: AsBuiltPreview;
         unchanged_count: number; comparison_complete: boolean; limitations: string;
@@ -43,6 +44,7 @@ export default function AsBuiltPage() {
     const [projects, setProjects] = useState<Project[]>([]);
     const [project, setProject] = useState("");
     const [files, setFiles] = useState<Drawing[]>([]);
+    const [drawingFormat, setDrawingFormat] = useState<"dxf" | "pdf">("dxf");
     const [original, setOriginal] = useState("");
     const [revised, setRevised] = useState("");
     const [history, setHistory] = useState<Comparison[]>([]);
@@ -102,7 +104,7 @@ export default function AsBuiltPage() {
                 const response = await getAllFiles(user, job.id);
                 fail(response);
                 collected.push(...list<Drawing>(response.data).filter(
-                    (file) => file.file_type?.toLowerCase() === "dxf"
+                    (file) => file.file_type?.toLowerCase() === drawingFormat
                 ));
             }
             if (!active) return;
@@ -119,14 +121,14 @@ export default function AsBuiltPage() {
         }).finally(() => { if (active) setLoading(false); });
         return () => { active = false; };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [user?.access_token, project, refresh]);
+    }, [user?.access_token, project, refresh, drawingFormat]);
 
     async function compare() {
         if (!user || !project || !original || !revised || original === revised || running) return;
         setRunning(true); setError(null);
         try {
             let alignment;
-            if (manualAlignment) {
+            if (manualAlignment && drawingFormat === "dxf") {
                 const strings = [originalAnchorX, originalAnchorY, revisedAnchorX, revisedAnchorY];
                 const points = strings.map((text) => Number(text));
                 if (!referenceConfirmed || strings.some((text) => text.trim() === "") ||
@@ -141,7 +143,7 @@ export default function AsBuiltPage() {
                     same_reference_point_confirmed: true,
                 };
             }
-            const response = await createAsBuiltComparison(user, project, original, revised, alignment);
+            const response = await createAsBuiltComparison(user, project, original, revised, alignment, drawingFormat);
             fail(response);
             const record = response.data as unknown as Comparison;
             if (!record?.id || !record.result) throw new Error("Server did not return a saved comparison");
@@ -192,7 +194,7 @@ export default function AsBuiltPage() {
             <div className="max-w-5xl space-y-6">
                 <div className="flex justify-between items-start gap-3">
                     <div>
-                        <h1 className="text-2xl font-semibold">As-Built: DXF comparison</h1>
+                        <h1 className="text-2xl font-semibold">As-Built: {drawingFormat.toUpperCase()} comparison</h1>
                         <p className="mt-1 text-sm text-slate-400">Compare actual imported drawing geometry and recover saved reports.</p>
                     </div>
                     <button type="button" onClick={() => setRefresh((n) => n + 1)} aria-label="Refresh comparisons">
@@ -209,7 +211,9 @@ export default function AsBuiltPage() {
                 ) : (
                     <>
                         <section className="space-y-4 rounded-xl border border-white/10 p-5">
-                            <h2 className="font-semibold">Select two saved DXF drawings</h2>
+                            <h2 className="font-semibold">Select two saved {drawingFormat.toUpperCase()} drawings</h2>
+                            <label className="block text-sm">Comparison format <select aria-label="Comparison format" className="ml-2 bg-slate-900 border border-white/20 p-2 rounded" value={drawingFormat} disabled={running} onChange={(e) => { setFiles([]); setOriginal(""); setRevised(""); setManualAlignment(false); setDrawingFormat(e.target.value === "pdf" ? "pdf" : "dxf"); }}><option value="dxf">DXF geometry</option><option value="pdf">PDF visual pages</option></select></label>
+                            {drawingFormat === "pdf" && <p className="text-sm text-amber-200">Compare page order and rendered pixels only; no automatic registration or physical field verification.</p>}
                             <label className="block text-sm">Project
                                 <select aria-label="Comparison project" value={project} onChange={(e) => setProject(e.target.value)}
                                     className="mt-2 w-full rounded-lg bg-slate-900 border border-white/20 p-2">
@@ -219,19 +223,19 @@ export default function AsBuiltPage() {
                             </label>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 <label className="block text-sm">Original
-                                    <select aria-label="Original DXF" value={original} onChange={(e) => setOriginal(e.target.value)}
+                                    <select aria-label={`Original ${drawingFormat.toUpperCase()}`} value={original} onChange={(e) => setOriginal(e.target.value)}
                                         className="mt-2 w-full rounded-lg bg-slate-900 border border-white/20 p-2">
                                         {files.map((f) => <option key={f.id} value={f.id}>{f.name || f.id.slice(0, 8)}</option>)}
                                     </select>
                                 </label>
                                 <label className="block text-sm">Revised / as-built
-                                    <select aria-label="Revised DXF" value={revised} onChange={(e) => setRevised(e.target.value)}
+                                    <select aria-label={`Revised ${drawingFormat.toUpperCase()}`} value={revised} onChange={(e) => setRevised(e.target.value)}
                                         className="mt-2 w-full rounded-lg bg-slate-900 border border-white/20 p-2">
                                         {files.map((f) => <option key={f.id} value={f.id}>{f.name || f.id.slice(0, 8)}</option>)}
                                     </select>
                                 </label>
                             </div>
-                            <div className="space-y-3 rounded-lg border border-white/10 p-4">
+                            {drawingFormat === "dxf" && <div className="space-y-3 rounded-lg border border-white/10 p-4">
                                 <label className="flex items-start gap-3 text-sm">
                                     <input type="checkbox" checked={manualAlignment}
                                         onChange={(event) => {
@@ -274,9 +278,9 @@ export default function AsBuiltPage() {
                                         </label>
                                     </>
                                 )}
-                            </div>
+                            </div>}
                             {files.length < 2 && !loading && (
-                                <p className="text-sm text-slate-400">Import two distinct DXF files into this project using <Link href="/workspace/imports" className="underline">Imports</Link>.</p>
+                                <p className="text-sm text-slate-400">Import two distinct {drawingFormat.toUpperCase()} files into this project using <Link href="/workspace/imports" className="underline">Imports</Link>.</p>
                             )}
                             <button type="button" onClick={() => void compare()}
                                 disabled={loading || running || files.length < 2 || original === revised ||
@@ -293,14 +297,14 @@ export default function AsBuiltPage() {
                             {history.map((record) => (
                                 <button type="button" key={record.id} onClick={() => setSelected(record)}
                                     className={`block w-full rounded-lg border p-3 text-left text-sm ${selected?.id === record.id ? "border-emerald-300" : "border-white/10"}`}>
-                                    {record.created_at || record.id} — +{record.result.added_count} / −{record.result.removed_count}
+                                    {record.created_at || record.id} — {record.result.method === "pdf_page_visual_diff_v1" ? "PDF pages" : "DXF entities"} — +{record.result.added_count} / −{record.result.removed_count}
                                 </button>
                             ))}
                         </section>
                         {difference && (
                             <section className="rounded-xl border border-white/10 p-5 space-y-4">
                                 <div className="flex items-center justify-between gap-2">
-                                    <h2 className="font-semibold">Geometry comparison evidence</h2>
+                                    <h2 className="font-semibold">{difference.method === "pdf_page_visual_diff_v1" ? "PDF page comparison evidence" : "Geometry comparison evidence"}</h2>
                                     <div className="flex flex-wrap items-center gap-4">
                                         <button type="button" onClick={download} className="flex gap-2 text-sm underline">
                                             <Download className="h-4 w-4" /> Export JSON
@@ -313,6 +317,7 @@ export default function AsBuiltPage() {
                                         </button>
                                     </div>
                                 </div>
+                                {difference.method === "pdf_page_visual_diff_v1" ? <div className="space-y-2"><p>Changed pages: {difference.changed_count} · Added: {difference.added_count} · Removed: {difference.removed_count} · Unchanged: {difference.unchanged_count}</p>{difference.pages?.map(page => <p key={page.page} className="text-sm border-b border-white/10 py-2">Page {page.page}: {page.status}{typeof page.changed_fraction === "number" ? ` — ${(page.changed_fraction * 100).toFixed(4)}% changed pixels` : ""}{page.difference_bbox_pixels ? ` · bounds (pixels): ${page.difference_bbox_pixels.join(", ")}` : ""}</p>)}<p className="text-xs text-amber-200">{difference.limitations}</p></div> : <>
                                 <div className="grid grid-cols-3 gap-3 text-center">
                                     <div><p className="text-2xl font-semibold">{difference.added_count}</p><p className="text-xs text-slate-400">Added</p></div>
                                     <div><p className="text-2xl font-semibold">{difference.removed_count}</p><p className="text-xs text-slate-400">Removed</p></div>
@@ -342,6 +347,7 @@ export default function AsBuiltPage() {
                                         ))}
                                     </div>
                                 ))}
+                                </>}
                             </section>
                         )}
                     </>
