@@ -830,8 +830,6 @@ def main():
             pdf(client.get(base+"/asbuilt/comparisons/"+result["id"]+"/report.pdf",headers=headers))
             note("A/D","Aligned comparison, expected geometry difference, saved history and parsed PDF")
             from reportlab.pdfgen import canvas as pdf_canvas
-            from docx import Document
-            from openpyxl import Workbook
             from zipfile import ZipFile
             def fixture_pdf(label):
                 output=io.BytesIO()
@@ -862,15 +860,20 @@ def main():
             assert client.post(base+"/asbuilt/compare",headers=other,json=payload).status_code in (403,404)
             check(client.post(base+"/asbuilt/compare",headers=headers,json={**payload,"revised_file_id":a}),415)
             note("As-built PDF","Actual scanned PDF pair, raster changes, saved source evidence, PDF report and tenant denial")
+            # Standards-based OOXML fixtures, using only the standard library.
+            # No heavyweight test-only office dependencies on the deployed backend.
             doc_buffer=io.BytesIO()
-            word=Document()
-            word.add_paragraph("Engineering inspection record")
-            word.save(doc_buffer)
+            with ZipFile(doc_buffer,"w") as archive:
+                archive.writestr("[Content_Types].xml", '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
+                archive.writestr("_rels/.rels", '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
+                archive.writestr("word/document.xml", '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Engineering inspection record</w:t></w:r></w:p><w:sectPr/></w:body></w:document>')
             sheet_buffer=io.BytesIO()
-            workbook=Workbook()
-            workbook.active.append(["Element","Length_mm"])
-            workbook.active.append(["Wall",1000])
-            workbook.save(sheet_buffer)
+            with ZipFile(sheet_buffer,"w") as archive:
+                archive.writestr("[Content_Types].xml", '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>')
+                archive.writestr("_rels/.rels", '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>')
+                archive.writestr("xl/workbook.xml", '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Quantities" sheetId="1" r:id="rId1"/></sheets></workbook>')
+                archive.writestr("xl/_rels/workbook.xml.rels", '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>')
+                archive.writestr("xl/worksheets/sheet1.xml", '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Element</t></is></c><c r="B1" t="inlineStr"><is><t>Length_mm</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>Wall</t></is></c><c r="B2"><v>1000</v></c></row></sheetData></worksheet>')
             zip_buffer=io.BytesIO()
             with ZipFile(zip_buffer,"w") as archive:
                 archive.writestr("inspection.txt","Inspection fixture")
