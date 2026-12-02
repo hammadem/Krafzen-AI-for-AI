@@ -21,8 +21,22 @@ from app.services.project_source_service import resolve_project_source
 from app.models.file_model import FileCreate, FileResponse, FileUpdate
 from app.services.import_service import import_document_for_job, import_dwg_for_job, import_dxf_for_job, import_ifc_for_job, import_revit_bridge_for_job
 from app.services.notification_service import create_notification
+from app.utils.logger import logger
 
 router = APIRouter(prefix="/files", tags=["Files"])
+
+
+async def _record_import_failure(user, error: HTTPException) -> None:
+    # Do not record ownership/entitlement denials or untrusted file names and
+    # project IDs. Only the caller receives a generic account-scoped outcome.
+    if error.status_code not in {400, 413, 415, 422, 503}:
+        return
+    try:
+        await create_notification(user_id=user["user_id"],notification_type="import_failed",
+            message="A file import could not be completed. Review the import error and try again.",
+            metadata={"http_status":error.status_code})
+    except Exception:
+        logger.warning("Import failure notification could not be saved")
 
 
 class RevisionDecisionRequest(BaseModel):
@@ -59,6 +73,9 @@ async def import_dxf_route(
             project_id=record["project_id"], metadata={"file_id": record["id"]},
         )
         return record
+    except HTTPException as exc:
+        await _record_import_failure(user,exc)
+        raise
     finally:
         await upload.close()
 
@@ -73,6 +90,9 @@ async def import_dwg_route(job_id: str | None = Form(None), project_id: str | No
             message="DWG converted and validated as DXF: " + record["name"],
             project_id=record["project_id"], metadata={"file_id":record["id"]})
         return record
+    except HTTPException as exc:
+        await _record_import_failure(user,exc)
+        raise
     finally:
         await upload.close()
 
@@ -94,6 +114,9 @@ async def import_ifc_route(
             project_id=record["project_id"], metadata={"file_id": record["id"]},
         )
         return record
+    except HTTPException as exc:
+        await _record_import_failure(user,exc)
+        raise
     finally:
         await upload.close()
 
@@ -111,6 +134,9 @@ async def import_revit_bridge_route(job_id: str | None = Form(None), project_id:
             message="Revit-exported IFC imported: "+record["name"],project_id=record["project_id"],
             metadata={"file_id":record["id"]})
         return record
+    except HTTPException as exc:
+        await _record_import_failure(user,exc)
+        raise
     finally:
         await source.close()
         await upload.close()
@@ -133,6 +159,9 @@ async def import_document_route(
             project_id=record["project_id"], metadata={"file_id": record["id"]},
         )
         return record
+    except HTTPException as exc:
+        await _record_import_failure(user,exc)
+        raise
     finally:
         await upload.close()
 

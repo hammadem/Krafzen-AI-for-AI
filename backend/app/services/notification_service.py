@@ -25,6 +25,10 @@ VALID_NOTIFICATION_TYPES = {
     "validation_update",
     "import_completed",
     "project_assignment",
+    "import_failed",
+    "billing_update",
+    "review_completed",
+    "revision_update",
 }
 
 

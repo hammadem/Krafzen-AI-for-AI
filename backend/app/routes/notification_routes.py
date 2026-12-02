@@ -32,12 +32,13 @@ class Preferences(BaseModel):
     field: StrictBool = True
     collaboration: StrictBool = True
     validation: StrictBool = True
+    billing: StrictBool = True
 
 
 @router.get("/preferences",response_model=Preferences)
 async def read_preferences(user=Depends(require_auth)):
     try:
-        result=await run_in_threadpool(lambda:db.table("notification_preferences").select("imports,exports,reviews,field,collaboration,validation").eq("user_id",user["user_id"]).limit(1).execute())
+        result=await run_in_threadpool(lambda:db.table("notification_preferences").select("imports,exports,reviews,field,collaboration,validation,billing").eq("user_id",user["user_id"]).limit(1).execute())
         if result is None or result.data is None:
             raise RuntimeError("Preferences unavailable")
         return result.data[0] if result.data else Preferences()

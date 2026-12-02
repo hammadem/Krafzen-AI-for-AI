@@ -463,6 +463,10 @@ _NOTIFICATION_TYPES = {
     "review_update": ("Drawing review", "info"),
     "compliance_update": ("Compliance screening saved", "warning"),
     "bim_validation": ("IFC validation saved", "info"),
+    "billing_update": ("Subscription update", "info"),
+    "revision_update": ("Drawing revision", "info"),
+    "review_completed": ("Drawing screen completed", "info"),
+    "import_failed": ("Import failed", "error"),
 }
 
 
