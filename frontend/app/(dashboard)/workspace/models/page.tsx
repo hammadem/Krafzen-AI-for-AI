@@ -39,6 +39,7 @@ type SpatialScreen = {
         method: string; candidate_count: number; candidates: SpatialCandidate[];
         analysis_partial: boolean; candidate_list_truncated: boolean;
         coordinate_alignment: string; limitations: string;
+        registration?: {inlier_count:number;candidate_landmark_count:number;max_heldout_residual_m:number;translation_m:number[];rotation_matrix:number[][];excluded_landmark_guids:string[]};
         hard_clashes_confirmed: number;
         clearance_conflict_count?: number; surface_conflict_count?: number;
         shared_global_id_count?: number; clearance_threshold_m?: number;
@@ -219,21 +220,21 @@ export default function ModelsPage() {
         } finally {setReportDownloading(false);}
     }
 
-    async function runSpatialScreen(native = false, revision = false) {
+    async function runSpatialScreen(native = false, revision = false, automaticRegistration=false) {
         if (!user || !projectId || !fileId || !secondaryFileId ||
-            fileId === secondaryFileId || !coordinatesConfirmed || screening) return;
+            fileId === secondaryFileId || (!coordinatesConfirmed&&!automaticRegistration) || screening) return;
         setScreening(true); setError(null);
         try {
             const mm = Number(clearanceMm);
             if (native && (!Number.isFinite(mm) || mm < 1 || mm > 1000)) {
                 throw new Error("Clearance must be between 1 and 1000 mm");
             }
-            const response = revision ? await createIfcRevisionComparison(user, projectId, fileId, secondaryFileId) : native
+            const response = revision ? await createIfcRevisionComparison(user, projectId, fileId, secondaryFileId, automaticRegistration) : native
                 ? await createIfcNativeCoordination(user, projectId, fileId, secondaryFileId, mm / 1000)
                 : await createIfcSpatialScreen(user, projectId, fileId, secondaryFileId, true);
             if (!response.ok) throw new Error(response.error?.message || "BIM screen failed");
             const saved = response.data as unknown as SpatialScreen;
-            if (!saved?.id || saved.result?.method !== (revision ? "ifc_guid_mesh_revision_v1" : native ? "ifcopenshell_native_intersection_clearance_v1" : "ifc_world_coordinate_aabb_broad_phase_v1")) {
+            if (!saved?.id || saved.result?.method !== (revision ? (automaticRegistration?"ifc_guid_rigid_registered_revision_v1":"ifc_guid_mesh_revision_v1") : native ? "ifcopenshell_native_intersection_clearance_v1" : "ifc_world_coordinate_aabb_broad_phase_v1")) {
                 throw new Error("Server did not confirm a persisted IFC screening");
             }
             setSelectedScreen(saved);
@@ -349,7 +350,8 @@ export default function ModelsPage() {
                                 </button>
                             </div>
                             <button type="button" onClick={() => void runSpatialScreen(false, true)} disabled={screening || !fileId || !secondaryFileId || secondaryFileId === fileId || !coordinatesConfirmed} className="rounded-lg border border-white/20 px-4 py-2 text-sm disabled:opacity-40">Compare original and revised IFC meshes</button>
-                            <p className="text-xs text-slate-400">For revisions, the selected model is the original and the second model is the revision. Stable GlobalIds and the same coordinates are required.</p>
+                            <button type="button" onClick={()=>void runSpatialScreen(false,true,true)} disabled={screening||!fileId||!secondaryFileId||secondaryFileId===fileId} className="rounded-lg border border-white/20 px-4 py-2 text-sm disabled:opacity-40">Register IFC revisions automatically and compare</button>
+                            <p className="text-xs text-slate-400">For revisions, the first model is original. Automatic alignment needs at least six consistent unique product identifiers distributed in 3D and may absorb actual whole-model movement. No fitted scale or survey verification.</p>
                             <p className="text-xs text-slate-400">Clearance is your coordination tolerance, not a building-code threshold. Native analysis is bounded to small IFC pairs and can take longer than a bounding-box screen.</p>
                             {historyError && <p role="alert" className="text-sm text-amber-300">
                                 {historyError}
@@ -377,6 +379,7 @@ export default function ModelsPage() {
                                             <p>Shared model identifiers: {selectedScreen.result.shared_global_id_count ?? 0}</p>
                                         </div>
                                     )}
+                                    {selectedScreen.result.registration&&<div className="text-sm text-amber-200 space-y-1"><p>Candidate alignment: {selectedScreen.result.registration.inlier_count}/{selectedScreen.result.registration.candidate_landmark_count} matching landmarks.</p><p>Held-out residual: {selectedScreen.result.registration.max_heldout_residual_m.toExponential(3)} m</p><p>Translation: {selectedScreen.result.registration.translation_m.map(x=>x.toFixed(4)).join(", ")} m</p><p>Excluded landmarks: {selectedScreen.result.registration.excluded_landmark_guids.length}. No physical reference verified.</p></div>}
                                     {selectedScreen.result.revision && (
                                         <div className="space-y-2 text-sm">
                                             <p>Unchanged observed meshes: {selectedScreen.result.revision.unchanged_mesh_and_identity_count}</p>

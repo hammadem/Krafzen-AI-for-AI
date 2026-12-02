@@ -17,6 +17,7 @@ COORDINATION_METHODS = {
     "ifc_world_coordinate_aabb_broad_phase_v1",
     "ifcopenshell_native_intersection_clearance_v1",
     "ifc_guid_mesh_revision_v1",
+    "ifc_guid_rigid_registered_revision_v1",
 }
 
 
@@ -62,14 +63,18 @@ def build_saved_bim_pdf(record, kind):
                 or not isinstance(items, list) or len(items) != 2
                 or not all(isinstance(x, dict) and _hash(x.get("sha256")) for x in items)
                 or [x.get("file_id") for x in items] != expected
-                or record.get("alignment_user_asserted") is not True):
+                or record.get("alignment_user_asserted") is not (method!="ifc_guid_rigid_registered_revision_v1")):
             raise ValueError("Saved pair provenance or alignment assertion is inconsistent")
+        if method=="ifc_guid_rigid_registered_revision_v1":
+            registration=result.get("registration")
+            if not isinstance(registration,dict) or registration.get("kind")!="ifc_guid_rigid_registration" or registration.get("physical_reference_verified") is not False or registration.get("scale_fitted") is not False:
+                raise ValueError("Invalid saved registration evidence")
         sources = [(x["file_id"], x["sha256"]) for x in items]
         groups = [("Saved coordination candidates", result.get("candidates"), result.get("candidate_list_truncated"))]
         if "identity_findings" in result:
             groups.append(("Saved identifier observations", result["identity_findings"], None))
         revision = result.get("revision")
-        if method == "ifc_guid_mesh_revision_v1":
+        if method in ("ifc_guid_mesh_revision_v1","ifc_guid_rigid_registered_revision_v1"):
             if not isinstance(revision, dict):
                 raise ValueError("Saved revision evidence is missing")
             groups.append(("Saved revision changes", revision.get("changes"), revision.get("changes_truncated")))
@@ -77,7 +82,7 @@ def build_saved_bim_pdf(record, kind):
                 "clearance_threshold_m","source_models","candidate_count","hard_clashes_confirmed",
                 "surface_conflict_count","clearance_conflict_count","shared_global_id_count",
                 "full_federation_or_clearance_checks_performed")
-        heading = "IFC REVISION COMPARISON" if method == "ifc_guid_mesh_revision_v1" else "IFC COORDINATION"
+        heading = "IFC REVISION COMPARISON" if method in ("ifc_guid_mesh_revision_v1","ifc_guid_rigid_registered_revision_v1") else "IFC COORDINATION"
     else:
         raise ValueError("Unsupported saved BIM report")
     evidence = _canonical(record).encode("ascii")
@@ -131,7 +136,9 @@ def build_saved_bim_pdf(record, kind):
     for key in keys:
         if key in result:
             line(key + ": " + _canonical(result[key]))
-    if method == "ifc_guid_mesh_revision_v1":
+    if method=="ifc_guid_rigid_registered_revision_v1":
+        line("Candidate registration: "+_canonical(result["registration"]))
+    if method in ("ifc_guid_mesh_revision_v1","ifc_guid_rigid_registered_revision_v1"):
         for key in ("counts", "unchanged_mesh_and_identity_count", "axis_extent_changed_count", "bounding_box_center_shift_count", "ambiguous_duplicate_guids", "missing_guid_count"):
             if key in revision:
                 line(key + ": " + _canonical(revision[key]))

@@ -223,7 +223,7 @@ class SpatialScreenRequest(BaseModel):
     primary_file_id: UUID
     secondary_file_id: UUID
     same_origin_axes_and_scale_confirmed: bool = False
-    mode: Literal["broad_phase", "native_coordination", "revision_comparison"] = "broad_phase"
+    mode: Literal["broad_phase", "native_coordination", "revision_comparison", "registered_revision"] = "broad_phase"
     clearance_m: float = Field(default=0.05, ge=0.001, le=1, allow_inf_nan=False)
 
 
@@ -243,7 +243,9 @@ async def screen_project_ifc_spatial_overlap(
     b_id = str(request.secondary_file_id)
     if a_id == b_id:
         raise HTTPException(status_code=422, detail="Choose two different IFC files")
-    if not request.same_origin_axes_and_scale_confirmed:
+    if request.mode=="registered_revision" and request.same_origin_axes_and_scale_confirmed:
+        raise HTTPException(status_code=422,detail="Choose registration rather than an asserted common origin")
+    if request.mode!="registered_revision" and not request.same_origin_axes_and_scale_confirmed:
         raise HTTPException(
             status_code=422,
             detail="Confirm that both IFC files use the same origin, axes and scale",
@@ -284,7 +286,7 @@ async def screen_project_ifc_spatial_overlap(
             for finding in result["candidates"]:
                 finding["source"]["file_id"] = a_id
                 finding["target"]["file_id"] = b_id
-    elif request.mode == "revision_comparison":
+    elif request.mode in ("revision_comparison","registered_revision"):
         if _coordination_slot.locked():
             raise HTTPException(status_code=429, detail="Another IFC calculation is running")
         async with _coordination_slot:
@@ -292,7 +294,10 @@ async def screen_project_ifc_spatial_overlap(
             target = await get_model_mesh(request.secondary_file_id, user=user)
             if source["project_id"] != pid or target["project_id"] != pid:
                 raise HTTPException(status_code=404, detail="Project IFC source mismatch")
-            result = await run_in_threadpool(compare_ifc_mesh_revisions, source["mesh"], target["mesh"])
+            try:
+                result = await run_in_threadpool(compare_ifc_mesh_revisions, source["mesh"], target["mesh"], automatic_registration=request.mode=="registered_revision")
+            except ValueError as exc:
+                raise HTTPException(status_code=422,detail=str(exc)) from exc
             result["source_files"] = [
                 {"file_id": a_id, "sha256": source["source_sha256"]},
                 {"file_id": b_id, "sha256": target["source_sha256"]},
@@ -324,7 +329,7 @@ async def screen_project_ifc_spatial_overlap(
         "primary_file_id": a_id,
         "secondary_file_id": b_id,
         "created_by": str(user["user_id"]),
-        "alignment_user_asserted": True,
+        "alignment_user_asserted": request.mode!="registered_revision",
         "result": result,
     }
     try:
