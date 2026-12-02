@@ -1,0 +1,3 @@
+# Edition-specific IBC and NFPA expansion
+
+Adds 19 isolated numerical checks to the existing 107-rule catalog. Sources: ICC 2024 IBC Chapter 10 (https://codes.iccsafe.org/content/IBC2024V2.0/chapter-10-means-of-egress) and NFPA's 2026 extinguisher technical guide (https://www.nfpa.org/education-and-research/fire-protection-systems/comprehensive-guide-to-portable-fire-extinguishers). Thresholds and paraphrased scope only; no copied codebook or training corpus. 2026 NFPA thresholds do not silently replace 2022 rules. Adoption, local amendment, applicability, source version and reviewer fields remain required. These are selected numerical conditions, not complete code review or professional approval.

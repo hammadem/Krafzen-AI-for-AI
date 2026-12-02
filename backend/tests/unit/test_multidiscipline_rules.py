@@ -83,3 +83,14 @@ def test_added_accessibility_rule_provenance_and_abstention(rule_id,threshold,ch
     assert finding["evidence"]["independently_verified"] is False
     assert check(rule,threshold,applicability_confirmed=False)["counts"]["unknown"]==1
     assert check(rule,None)["counts"]["unknown"]==1
+
+
+@pytest.mark.parametrize("rule_id,edition,threshold",[["IBC-2024-1011.5.2-riser-min","2024",4],["IBC-2024-1011.5.2-riser-max","2024",7],["IBC-2024-1011.5.2-tread","2024",11],["IBC-2024-1011.5.4-riser-variation","2024",0.375],["IBC-2024-1011.5.4-tread-variation","2024",0.375],["IBC-2024-1011.5.5-nosing-min","2024",0.0625],["IBC-2024-1011.5.5-nosing-max","2024",0.5625],["IBC-2024-1011.5.5.1-projection","2024",1.25],["IBC-2024-1011.8-rise","2024",12],["IBC-2024-1014.2-handrail-min","2024",34],["IBC-2024-1014.2-handrail-max","2024",38],["IBC-2024-1014.4.1-round-min","2024",1.25],["IBC-2024-1014.4.1-round-max","2024",2],["IBC-2024-1015.3-guard","2024",42],["NFPA10-2026-A-travel","2026",75],["NFPA10-2026-D-travel","2026",75],["NFPA10-2026-K-travel","2026",30],["NFPA10-2026-B-30","2026",30],["NFPA10-2026-B-50","2026",50]])
+def test_expanded_egress_and_extinguisher_rules(rule_id,edition,threshold):
+    rule=next(r for r in RULES if r["rule_id"]==rule_id)
+    assert rule["edition"]==edition and rule["threshold"]==threshold
+    finding=check(rule,threshold)["rule_results"][0]
+    assert finding["result"]=="pass" and finding["evidence"]["independently_verified"] is False
+    assert check(rule,threshold,adopted_edition="unverified")["counts"]["unknown"]==1
+    assert check(rule,None)["counts"]["unknown"]==1
+    assert check(rule,threshold,applicability_confirmed=False)["counts"]["unknown"]==1
