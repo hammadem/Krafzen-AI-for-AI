@@ -7,6 +7,7 @@ from math import isfinite
 import ezdxf
 
 from app.services.dxf_preview_service import MAX_BYTES, MAX_ENTITIES
+from app.services.dxf_discipline_evidence import inventory_from_document
 
 
 def inspect_dxf_review(raw: bytes) -> dict:
@@ -86,6 +87,7 @@ def inspect_dxf_review(raw: bytes) -> dict:
         item["x"]=round((500+(x-cx)*scale)/1000,6)
         item["y"]=round((500-(y-cy)*scale)/1000,6)
     return {"method":"dxf_exact_line_screen_v1","source_sha256":sha256(raw).hexdigest(),
+            "discipline_inventory":inventory_from_document(doc),
             "modelspace_entity_count":count,"checked_line_count":checked,"unchecked_entity_count":skipped,
             "dimension_entity_count":dimensions,"text_entity_count":notes,
             "finding_count":len(findings),"findings":findings[:100],"truncated":len(findings)>100,
