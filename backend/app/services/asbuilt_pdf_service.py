@@ -159,6 +159,18 @@ def generate_asbuilt_comparison_pdf(record: dict) -> bytes:
         y -= 12
         line(heading, 11, True)
 
+    def review_comments():
+        comments = record.get("review_comments", [])
+        if not isinstance(comments,list) or len(comments)>100:
+            raise ValueError("Invalid saved review comment list")
+        if comments:
+            section("Saved user review comments - not independently verified")
+            for comment in comments:
+                if not isinstance(comment,dict) or comment.get("comparison_id")!=record["id"] or not isinstance(comment.get("body"),str) or not 1<=len(comment["body"])<=4000:
+                    raise ValueError("Invalid saved review comment")
+                line("Author: "+str(comment.get("created_by") or "unknown")+" | "+str(comment.get("created_at") or "unknown"))
+                line(comment["body"])
+
     pdf.setTitle("KRAFZEN As-Built Drawing Comparison - Not Field Verified")
     pdf.setAuthor("KRAFZEN AI")
     is_pdf = result["method"] == "pdf_page_visual_diff_v1"
@@ -188,12 +200,16 @@ def generate_asbuilt_comparison_pdf(record: dict) -> bytes:
             line(f"Page {page['page']}: {page['status']}")
             if "changed_fraction" in page:
                 line(f"Changed pixels: {page['changed_pixels']} ({page['changed_fraction']:.4%}); bounding box: {page['difference_bbox_pixels']}")
+        review_comments()
         section("Interpretation and restrictions")
         line(result["limitations"])
         line("Status: REQUIRES REVIEW BY A QUALIFIED PROFESSIONAL.", 10, True)
         page_footer()
         pdf.save()
-        return out.getvalue()
+        raw=out.getvalue()
+        if not raw.startswith(b"%PDF-") or len(raw)>MAX_PDF_BYTES:
+            raise RuntimeError("As-built report could not be generated safely")
+        return raw
 
     section("Supported modelspace geometry counts")
     line("Original: " + str(result["original_supported_count"]) +
@@ -226,6 +242,7 @@ def generate_asbuilt_comparison_pdf(record: dict) -> bytes:
         ):
             line("Only representative samples are listed; consult saved JSON for counts.")
 
+    review_comments()
     section("Interpretation and restrictions")
     line(str(result.get("limitations") or "Source limitations not supplied")[:700])
     line("A change in two drawings is not proof of a physical construction deviation.")
