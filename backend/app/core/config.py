@@ -86,6 +86,7 @@ class Settings(BaseSettings):
     GEMINI_IMAGE_MODEL: str = "gemini-3.1-flash-lite-image"
     GEMINI_ALLOW_PAID_IMAGE_GENERATION: bool = False
     GEMINI_ALLOW_PAID_ROOM_INTERPRETATION: bool = False
+    GEMINI_ALLOW_PAID_VOICE_TRANSCRIPTION: bool = False
     # Explicitly enabled only on the dedicated QA database or disposable CI.
     QA_SYNTHETIC_GENERATION: bool = False
 

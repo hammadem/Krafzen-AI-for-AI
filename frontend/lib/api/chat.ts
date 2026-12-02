@@ -331,28 +331,40 @@ export const downloadDesignFile = async (
     return await response.blob();
 };
 
-export async function transcribeAudio(audioBlob: Blob, token?: string): Promise<string> {
+async function recordingToWav(blob: Blob): Promise<Blob> {
+    if (!blob.size || blob.size > 8 * 1024 * 1024) throw Error("Recording must be nonempty and at most 8 MB.");
+    const context = new AudioContext();
+    let decoded: AudioBuffer;
+    try { decoded = await context.decodeAudioData(await blob.arrayBuffer()); }
+    finally { await context.close(); }
+    if (!Number.isFinite(decoded.duration) || decoded.duration <= 0 || decoded.duration > 60) throw Error("Recording must be at most 60 seconds.");
+    const rate = 16000, frames = Math.max(1, Math.ceil(decoded.duration * rate));
+    const offline = new OfflineAudioContext(1, frames, rate);
+    const source = offline.createBufferSource();
+    source.buffer = decoded; source.connect(offline.destination); source.start();
+    const pcm = (await offline.startRendering()).getChannelData(0);
+    const buffer = new ArrayBuffer(44 + pcm.length * 2), view = new DataView(buffer);
+    const label = (at: number, value: string) => { for (let i=0; i<value.length; i++) view.setUint8(at+i,value.charCodeAt(i)); };
+    label(0,"RIFF"); view.setUint32(4,buffer.byteLength-8,true); label(8,"WAVE"); label(12,"fmt ");
+    view.setUint32(16,16,true); view.setUint16(20,1,true); view.setUint16(22,1,true); view.setUint32(24,rate,true);
+    view.setUint32(28,rate*2,true); view.setUint16(32,2,true); view.setUint16(34,16,true); label(36,"data"); view.setUint32(40,pcm.length*2,true);
+    for(let i=0;i<pcm.length;i++){const n=Math.max(-1,Math.min(1,pcm[i]));view.setInt16(44+i*2,n<0?n*32768:n*32767,true);}
+    return new Blob([buffer],{type:"audio/wav"});
+}
+
+export async function transcribeAudio(audioBlob: Blob, token?: string, sessionId?: string | null): Promise<string> {
     const formData = new FormData();
-    const extension = audioBlob.type.includes('mp4') ? 'mp4' : 'webm';
-    formData.append('file', audioBlob, `rec.${extension}`);
-
-    const headers: Record<string, string> = {};
-    if (token) {
-        headers['Authorization'] = `Bearer ${token}`;
+    formData.append("file", await recordingToWav(audioBlob), "recording.wav");
+    const headers: Record<string,string> = {};
+    if(token) headers.Authorization = "Bearer " + token;
+    const suffix=sessionId?"?session_id="+encodeURIComponent(sessionId):"";
+    const response = await fetch(getApiBaseUrl()+"/api/v1/transcribe"+suffix,{method:"POST",headers,body:formData,signal:AbortSignal.timeout(100000)});
+    if(!response.ok){
+        const data=await response.json().catch(()=>({}));
+        throw Error(typeof data.detail==="string"?data.detail:"Transcription failed.");
     }
-
-    const response = await fetch(`${getApiBaseUrl()}/api/v1/transcribe`, {
-        method: 'POST',
-        headers,
-        body: formData,
-    });
-
-    if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.detail || 'Transcription failed');
-    }
-
-    const data = await response.json();
+    const data=await response.json();
+    if(typeof data.text!=="string" || !data.text.trim())throw Error("Transcription returned no text.");
     return data.text;
 }
 
