@@ -263,7 +263,7 @@ export default function FieldPage() {
                                             </button>
                                         ))}
                                     </div>
-                                    <FieldEvidencePanel inspectionId={item.id} user={user}/>
+                                    <FieldEvidencePanel inspectionId={item.id} projectId={projectId} user={user}/>
                                     <FieldNotesPanel inspectionId={item.id} user={user}/>
                                 </article>
                             ))}

@@ -348,6 +348,72 @@ async def get_field_photo_signed_url(
     return {"signed_url": url, "expires_in": 900}
 
 
+class FieldVisualRequest(BaseModel):
+    consent_external_processing: bool = False
+    drawing_file_id: UUID | None = None
+
+
+@router.post("/photos/{photo_id}/visual-observations",status_code=201)
+async def analyze_field_photo(photo_id: UUID,payload: FieldVisualRequest,user:dict=Depends(require_auth)):
+    import asyncio
+    import json
+    from hashlib import sha256
+    from app.core.config import settings
+    from app.routes.asbuilt_routes import _read_dxf
+    from app.services.field_visual_candidates import resized_photo,propose_field_observations
+    from app.services.chat_native_cad import make_preview
+    if not payload.consent_external_processing:
+        raise HTTPException(status_code=422,detail="Explicit consent to external processing is required")
+    if not settings.GEMINI_ALLOW_PAID_FIELD_INTERPRETATION or not settings.GEMINI_API_KEY:
+        raise HTTPException(status_code=503,detail="External field interpretation is not enabled")
+    try:
+        response=await run_in_threadpool(lambda:db.table("field_photos").select("*")
+            .eq("id",str(photo_id)).eq("created_by",user["user_id"]).maybe_single().execute())
+    except Exception as exc:
+        raise HTTPException(status_code=503,detail="Field photo lookup unavailable") from exc
+    photo=response.data if response else None
+    if not photo:raise HTTPException(status_code=404,detail="Field photo not found")
+    inspection=await _owned_field_inspection(str(photo["inspection_id"]),user)
+    pid=str(inspection["project_id"])
+    await _writable_project(pid,user)
+    meta=photo.get("source_metadata") or {}
+    client,bucket,region=storage_service.resolve_target_bucket_and_client(None)
+    path=photo.get("path")
+    expected=f"{user['user_id']}/{pid}/field/{inspection['id']}/"
+    if (str(photo.get("project_id"))!=pid or region!="global" or photo.get("bucket")!=bucket
+        or not isinstance(path,str) or not path.startswith(expected) or not path.endswith(".jpg")
+        or chr(92) in path or any(p in ("",".","..") for p in path.split("/"))
+        or meta.get("malware_scan_completed") is not True or meta.get("exif_gps_removed") is not True
+        or not 0<int(photo.get("size_bytes") or 0)<=MAX_PHOTO_BYTES):
+        raise HTTPException(status_code=409,detail="Unverified field photo evidence")
+    try:
+        raw=await run_in_threadpool(lambda:client.storage.from_(bucket).download(path))
+        photo_part=await run_in_threadpool(resized_photo,raw,meta.get("stored_sha256"))
+        drawing_part=None;drawing_hash=None
+        if payload.drawing_file_id:
+            drawing=await _read_dxf(str(payload.drawing_file_id),pid,user)
+            drawing_hash=sha256(drawing).hexdigest()
+            preview=await run_in_threadpool(make_preview,drawing,{})
+            drawing_part={"inlineData":{"mimeType":"image/png","data":preview.split(",",1)[1]}}
+        result=await asyncio.wait_for(propose_field_observations(photo_part,drawing_part),timeout=90)
+    except HTTPException:raise
+    except ValueError as exc:
+        raise HTTPException(status_code=422,detail="Source identity or candidate validation failed") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503,detail="Visual observation provider unavailable") from exc
+    # Recheck ownership and archive state immediately before storing a candidate.
+    # A candidate never changes the inspection severity or resolution status.
+    evidence={"photo_id":str(photo_id),"photo_sha256":meta["stored_sha256"],
+        "drawing_file_id":str(payload.drawing_file_id) if payload.drawing_file_id else None,
+        "drawing_sha256":drawing_hash,"provider_model":settings.GEMINI_MODEL,
+        "engineering_defect_confirmed":False,"physical_registration_verified":False,
+        "requires_professional_review":True,"candidate":result}
+    body="AI VISUAL CANDIDATE - NOT A VERIFIED DEFECT OR MEASUREMENT. "+json.dumps(evidence,ensure_ascii=False,separators=(",",":"))
+    if len(body)>4000:raise HTTPException(status_code=422,detail="Candidate exceeds saved note budget")
+    saved=await create_field_observation_note(UUID(str(inspection["id"])),FieldObservationNote(kind="progress_update",body=body),user)
+    return {"note_id":saved["id"],"evidence":evidence,"audit_recorded":saved.get("audit_recorded",False)}
+
+
 @router.get("/projects/{project_id}/report.pdf")
 async def get_field_project_report_pdf(
     project_id: UUID,

@@ -849,6 +849,10 @@ export async function getFieldPhotos(user: User | null, inspectionId: string) {
     );
 }
 
+export async function analyzeFieldPhoto(user:User|null,photoId:string,drawingId:string){
+    return apiClient("POST",`/api/v1/field/photos/${encodeURIComponent(photoId)}/visual-observations`,user,{consent_external_processing:true,...(drawingId?{drawing_file_id:drawingId}:{})});
+}
+
 export async function getFieldPhotoSignedUrl(user: User | null, photoId: string) {
     return apiClient(
         "GET", `/api/v1/field/photos/${encodeURIComponent(photoId)}/signed-url`, user
