@@ -103,22 +103,45 @@ def main():
     # removed only after verification. Use a matching/newer local pg_dump.
     with psycopg2.connect(dsn) as con,con.cursor() as cur:
         cur.execute("SHOW server_version_num");major=int(cur.fetchone()[0])//10000
-    dump=Path(f"/usr/lib/postgresql/{major}/bin/pg_dump")
-    restore=dump.with_name("pg_restore")
-    if not dump.is_file():
-        dump=Path(shutil.which("pg_dump") or "/nonexistent");restore=dump.with_name("pg_restore")
-    if not dump.is_file() or not restore.is_file():raise RuntimeError("Matching PostgreSQL backup tools unavailable")
+    # Use clients matching the actual local server major; distro defaults
+    # can be older than the native Supabase stack. Docker fallback executes
+    # on the same isolated runner, with the actual server major.
+    import re
+    from urllib.parse import unquote
+    candidates=[Path(f"/usr/lib/postgresql/{major}/bin/pg_dump"),Path(shutil.which("pg_dump") or "/nonexistent")]
+    dump=next((p for p in candidates if p.is_file() and re.search(r"\\b"+str(major)+r"(?:\\.|\\b)",subprocess.check_output([str(p),"--version"],text=True)) and p.with_name("pg_restore").is_file()),None)
+    parts=urlsplit(dsn)
+    if parts.hostname not in ("127.0.0.1","localhost","::1"):
+        raise RuntimeError("Backup target must be loopback")
+    pg_env={**os.environ,"PGHOST":parts.hostname,"PGPORT":str(parts.port or 5432),
+        "PGUSER":unquote(parts.username or ""),"PGPASSWORD":unquote(parts.password or ""),
+        "PGDATABASE":parts.path.lstrip("/")}
+    if not dump:
+        subprocess.run(["docker","pull",f"postgres:{major}"],check=True,timeout=180)
+    def pg_command(name,args,folder,database):
+        env={**pg_env,"PGDATABASE":database}
+        if dump:
+            cmd=[str(dump.with_name(name)),*args]
+        else:
+            cmd=["docker","run","--rm","--network","host","--user",f"{os.getuid()}:{os.getgid()}",
+                 "-v",f"{folder}:/backup","-e","PGHOST","-e","PGPORT","-e","PGUSER","-e","PGPASSWORD","-e","PGDATABASE",
+                 f"postgres:{major}",name,*[arg.replace(str(folder),"/backup") for arg in args]]
+        proc=subprocess.run(cmd,env=env,capture_output=True,text=True,timeout=180)
+        if proc.returncode:
+            error=proc.stderr
+            if pg_env["PGPASSWORD"]:error=error.replace(pg_env["PGPASSWORD"],"[redacted]")
+            raise RuntimeError(f"{name} failed ({proc.returncode}): {error[-3000:]}")
     target="qa_restore_"+secrets.token_hex(6)
     parts=urlsplit(dsn);target_dsn=urlunsplit((parts.scheme,parts.netloc,"/"+target,"",""))
     with TemporaryDirectory(prefix="krafzen-local-backup-") as tmp:
         archive=Path(tmp)/"database.dump"
-        subprocess.run([str(dump),"--format=custom","--no-owner","--file",str(archive),dsn],check=True,timeout=180,capture_output=True)
+        pg_command("pg_dump",["--format=custom","--no-owner","--file",str(archive)],tmp,parts.path.lstrip("/"))
         assert archive.stat().st_size>0
         con=psycopg2.connect(dsn);con.autocommit=True
         try:
             with con.cursor() as cur:cur.execute(sql.SQL("CREATE DATABASE {} TEMPLATE template0").format(sql.Identifier(target)))
             try:
-                subprocess.run([str(restore),"--no-owner","--exit-on-error","--dbname",target_dsn,str(archive)],check=True,timeout=180,capture_output=True)
+                pg_command("pg_restore",["--no-owner","--exit-on-error",str(archive)],tmp,target)
                 with psycopg2.connect(target_dsn) as restored,restored.cursor() as cur:
                     for uid,headers,pid,jid in rows:
                         cur.execute("SELECT user_id FROM public.projects WHERE id=%s",(pid,));assert str(cur.fetchone()[0])==uid
