@@ -40,6 +40,13 @@ class NewFieldInspection(BaseModel):
     severity: Severity = "medium"
 
 
+async def _writable_project(project_id: str, user: dict) -> dict:
+    project = await _owned_project(project_id, user)
+    if project.get("archived_at"):
+        raise HTTPException(status_code=409, detail="Restore project before changing field observations")
+    return project
+
+
 class FieldStatusChange(BaseModel):
     status: FieldStatus
 
@@ -49,7 +56,7 @@ async def create_field_inspection(
     payload: NewFieldInspection,
     user: dict = Depends(require_auth),
 ):
-    await _owned_project(str(payload.project_id), user)
+    await _writable_project(str(payload.project_id), user)
     if not payload.title.strip() or not payload.description.strip():
         raise HTTPException(status_code=422, detail="Title and observation must contain text")
     row = {
@@ -112,7 +119,7 @@ async def update_field_inspection(
     record = response.data if response else None
     if not record:
         raise HTTPException(status_code=404, detail="Inspection not found")
-    await _owned_project(str(record["project_id"]), user)
+    await _writable_project(str(record["project_id"]), user)
     current = str(record["status"])
     if payload.status == current:
         return record
@@ -125,10 +132,11 @@ async def update_field_inspection(
     }
     if payload.status not in transition.get(current, set()):
         raise HTTPException(status_code=409, detail="Invalid inspection status transition")
+    resolved_at = (record.get("resolved_at") or datetime.now(UTC).isoformat()) if payload.status in {"resolved", "verified"} else None
     updates = {
         "status": payload.status,
         "updated_at": datetime.now(UTC).isoformat(),
-        "resolved_at": datetime.now(UTC).isoformat() if payload.status in {"resolved","verified"} else None,
+        "resolved_at": resolved_at,
     }
     try:
         updated = await run_in_threadpool(
@@ -218,6 +226,7 @@ async def upload_field_photo(
     """Scan, remove EXIF/GPS, save private photo evidence for a real observation."""
     try:
         inspection = await _owned_field_inspection(str(inspection_id), user)
+        await _writable_project(str(inspection["project_id"]), user)
         filename = photo.filename or ""
         if not filename or "/" in filename or chr(92) in filename or "." not in filename:
             raise HTTPException(status_code=415, detail="Invalid photo filename")
