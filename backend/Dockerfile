@@ -40,8 +40,8 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
 
-RUN chown -R appuser:appuser /app
+RUN mkdir -p /var/lib/clamav && chown -R appuser:appuser /app /var/lib/clamav
 
 USER appuser
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["sh", "/app/docker/start_backend.sh"]
