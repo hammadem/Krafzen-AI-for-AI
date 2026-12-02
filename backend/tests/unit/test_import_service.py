@@ -1,6 +1,7 @@
 """DXF import gates: no live Supabase, scanner or object storage needed."""
 
 import io
+from hashlib import sha256
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -145,6 +146,7 @@ async def test_successful_dxf_import_uploads_then_registers_file(tmp_path):
     assert file_payload["bucket"] == "dxf-files"
     assert file_payload["path"].startswith(f"{USER['user_id']}/{PROJECT}/imports/{JOB}/")
     assert file_payload["size_bytes"] == len(content)
+    assert file_payload["import_metadata"] == {"malware_scan_completed": True, "stored_dxf_sha256": sha256(content).hexdigest(), "format": "dxf"}
     assert client.storage.from_.return_value.upload.call_count == 1
 
 
