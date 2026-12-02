@@ -141,7 +141,7 @@ def main():
         try:
             with con.cursor() as cur:cur.execute(sql.SQL("CREATE DATABASE {} TEMPLATE template0").format(sql.Identifier(target)))
             try:
-                pg_command("pg_restore",["--no-owner","--exit-on-error",str(archive)],tmp,target)
+                pg_command("pg_restore",["--no-owner","--exit-on-error","--dbname",target,str(archive)],tmp,target)
                 with psycopg2.connect(target_dsn) as restored,restored.cursor() as cur:
                     for uid,headers,pid,jid in rows:
                         cur.execute("SELECT user_id FROM public.projects WHERE id=%s",(pid,));assert str(cur.fetchone()[0])==uid
