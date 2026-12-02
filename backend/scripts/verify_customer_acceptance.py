@@ -829,6 +829,63 @@ def main():
             assert any(x["id"]==result["id"] for x in check(client.get(base+"/asbuilt/projects/"+p+"/comparisons",headers=headers)).json())
             pdf(client.get(base+"/asbuilt/comparisons/"+result["id"]+"/report.pdf",headers=headers))
             note("A/D","Aligned comparison, expected geometry difference, saved history and parsed PDF")
+            from reportlab.pdfgen import canvas as pdf_canvas
+            from docx import Document
+            from openpyxl import Workbook
+            from zipfile import ZipFile
+            def fixture_pdf(label):
+                output=io.BytesIO()
+                drawing_pdf=pdf_canvas.Canvas(output,pagesize=(200,200))
+                drawing_pdf.drawString(20,150,label)
+                drawing_pdf.showPage()
+                drawing_pdf.save()
+                return output.getvalue()
+            def import_document(name,raw,mime):
+                record=check(client.post(base+"/files/import-document",headers=headers,
+                    data={"job_id":j},files={"upload":(name,raw,mime)}),201).json()
+                assert record["file_type"]==name.rsplit(".",1)[-1]
+                assert record["import_metadata"]["malware_scan_completed"] is True
+                assert record["import_metadata"]["format"]==record["file_type"]
+                return record["id"]
+            pdf_a=import_document("original.pdf",fixture_pdf("Revision A"),"application/pdf")
+            pdf_b=import_document("revised.pdf",fixture_pdf("Revision B"),"application/pdf")
+            payload={"project_id":p,"original_file_id":pdf_a,"revised_file_id":pdf_b,"drawing_format":"pdf"}
+            comparison=check(client.post(base+"/asbuilt/compare",headers=headers,json=payload),201).json()
+            assert comparison["result"]["changed_count"]==1
+            assert comparison["result"]["pages"][0]["changed_pixels"]>0
+            assert comparison["result"]["comparison_complete"] is False
+            assert comparison["audit_recorded"]
+            report_path=base+"/asbuilt/comparisons/"+comparison["id"]+"/report.pdf"
+            pdf(client.get(report_path,headers=headers))
+            check(client.get(report_path,headers=other),404)
+            assert any(x["id"]==comparison["id"] for x in check(client.get(base+"/asbuilt/projects/"+p+"/comparisons",headers=headers)).json())
+            assert client.post(base+"/asbuilt/compare",headers=other,json=payload).status_code in (403,404)
+            check(client.post(base+"/asbuilt/compare",headers=headers,json={**payload,"revised_file_id":a}),415)
+            note("As-built PDF","Actual scanned PDF pair, raster changes, saved source evidence, PDF report and tenant denial")
+            doc_buffer=io.BytesIO()
+            word=Document()
+            word.add_paragraph("Engineering inspection record")
+            word.save(doc_buffer)
+            sheet_buffer=io.BytesIO()
+            workbook=Workbook()
+            workbook.active.append(["Element","Length_mm"])
+            workbook.active.append(["Wall",1000])
+            workbook.save(sheet_buffer)
+            zip_buffer=io.BytesIO()
+            with ZipFile(zip_buffer,"w") as archive:
+                archive.writestr("inspection.txt","Inspection fixture")
+            for name,raw,mime in [
+                ("inspection.docx",doc_buffer.getvalue(),"application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+                ("quantities.xlsx",sheet_buffer.getvalue(),"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+                ("quantities.csv",b"Element,Length_mm\nWall,1000\n","text/csv"),
+                ("inspection.zip",zip_buffer.getvalue(),"application/zip")]:
+                imported=import_document(name,raw,mime)
+                denied=client.get(base+"/files/"+imported,headers=other)
+                assert denied.status_code in (403,404)
+            check(client.post(base+"/files/import-document",headers=headers,data={"job_id":j},
+                files={"upload":("corrupt.pdf",b"not a PDF","application/pdf")}),422)
+            note("Document imports","Real scanned PDF, DOCX, XLSX, CSV and ZIP imports with metadata persistence and access checks; corrupt PDF rejected")
+
             assert result["audit_recorded"]
             events=check(client.get(base+"/dashboard/activity",headers=headers,params={"project_id":p,"limit":100})).json()["events"]
             assert any(e["action"]=="asbuilt.comparison_created" and e["entity_id"]==result["id"] for e in events)
