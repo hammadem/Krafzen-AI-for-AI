@@ -6,6 +6,9 @@ explicit engineering inputs, never train on independent test answers.
 """
 import argparse,collections,hashlib,json,math,random
 from pathlib import Path
+import sys
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from app.services.engineering_calculations import calculate_command
 import numpy as np
 from scipy.linalg import solve,eigh
 
@@ -101,11 +104,29 @@ TEMPLATES={
  "linear_rlc_network":["Steady sinusoidal RMS phasor currents in a linear RLC network","Complex current and node voltage in series-parallel alternating current impedance","Calculate branch-node voltage and input phasor for inductive-capacitive resistive network"],
  "unknown":["Certify a real building with no drawings or site data","Choose a safe construction load without material or supports","Approve this installation without independent inspection"]
 }
+RESULT_KEYS={
+ "linear_truss":["right_support_horizontal_displacement_m","apex_horizontal_displacement_m","apex_vertical_displacement_m","left_horizontal_reaction_N","left_vertical_reaction_N","right_vertical_reaction_N"],
+ "ideal_euler_buckling":["ideal_critical_load_N"],
+ "ideal_soil_consolidation":["average_degree_of_consolidation"],
+ "moist_air_state":["humidity_ratio_kg_per_kg_dry_air","enthalpy_J_per_kg_dry_air"],
+ "linear_rlc_network":["input_current_real_A","input_current_imag_A","parallel_voltage_real_V","parallel_voltage_imag_V"]}
+TOLERANCES={"linear_truss":(1e-7,1e-7),"ideal_euler_buckling":(1e-5,1e-8),"ideal_soil_consolidation":(.008,.002),"moist_air_state":(1e-7,1e-8),"linear_rlc_network":(1e-10,1e-8)}
+def verify_runtime(row):
+    # Exercise the actual customer command path, not a duplicate formula.
+    command="/calc physics "+row["kind"]+" "+json.dumps(row["input"],separators=(",",":"),allow_nan=False)
+    _,digest,evidence=calculate_command(command)
+    rtol,atol=TOLERANCES[row["kind"]]
+    result=checked([evidence["results"][k] for k in RESULT_KEYS[row["kind"]]],row["check"]["expected"],rtol,atol)
+    result["calculation_sha256"]=digest
+    return result
+
 def dataset(seed,n,split):
     r=random.Random(seed);rows=[]
     for fn in FNS:
         for _ in range(n):
             x=fn(r);x["split"]=split
+            x["runtime_check"]=verify_runtime(x)
+            x["check"]["passed"]=x["check"]["passed"] and x["runtime_check"]["passed"]
             x["question"]=TEMPLATES[x["kind"]][{"train":0,"dev":1,"test":2}[split]]
             rows.append(x)
     return rows
@@ -253,7 +274,7 @@ def main():
         raw="".join(json.dumps(r,sort_keys=True,allow_nan=False)+"\n" for r in rows)
         (a.output_dir/(s+".jsonl")).write_text(raw)
         summary[s]={"cases":len(rows),"passed":sum(r["check"]["passed"] for r in rows),"by_family":{k:{"total":sum(r["kind"]==k for r in rows),"passed":sum(r["kind"]==k and r["check"]["passed"] for r in rows)} for k in sorted({r["kind"] for r in rows})},"sha256":hashlib.sha256(raw.encode()).hexdigest()}
-    result={"splits":summary,"router":train(splits,a.output_dir),"production_approved":False,"scope":"Original independent numerical validation for ideal truss, Euler bifurcation, consolidation diffusion, moist-air state and linear RLC network. Task-router labels generated from inputs; not real project safety, professional sign-off or free-text end-to-end accuracy."}
+    result={"splits":summary,"router":train(splits,a.output_dir),"runtime_command_path_verified":all(r["runtime_check"]["passed"] for rows in splits.values() for r in rows),"production_approved":False,"scope":"Original independent numerical validation for ideal truss, Euler bifurcation, consolidation diffusion, moist-air state and linear RLC network. Task-router labels generated from inputs; not real project safety, professional sign-off or free-text end-to-end accuracy."}
     (a.output_dir/"evaluation.json").write_text(json.dumps(result,indent=2)+"\n")
     print("PHYSICS VALIDATION "+json.dumps(result),flush=True)
     if any(r["cases"]!=r["passed"] for r in summary.values()):raise ValueError("Independent numerical comparison failed; no acceptance")

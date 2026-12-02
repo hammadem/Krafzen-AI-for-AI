@@ -187,6 +187,28 @@ def extra_command(command):
         return steady_wall(float(m[1]),float(m[2]),float(m[3]),float(m[4]),layers)
     m=re.fullmatch(r"/calc three phase input "+NUM+r"\s*kW voltage "+NUM+r"\s*V pf "+NUM,command,re.I)
     if m:return balanced_three_phase(float(m[1]),float(m[2]),float(m[3]))
+    # Strict JSON with exact field names, no guessing or model-selected routing.
+    if command.startswith("/calc physics "):
+        from app.services.engineering_physics_runtime import MODELS
+        import inspect
+        name, sep, payload = command[len("/calc physics "):].partition(" ")
+        if not sep or name not in MODELS:
+            raise ValueError("Unsupported explicit physics model")
+        def unique(pairs):
+            result={}
+            for key,value in pairs:
+                if key in result:raise ValueError("Duplicate physics input key")
+                result[key]=value
+            return result
+        def invalid(_):raise ValueError("Nonfinite physics input")
+        try:
+            inputs=json.loads(payload,object_pairs_hook=unique,parse_constant=invalid)
+        except (TypeError,ValueError) as exc:
+            raise ValueError("Expected an explicit JSON physics input object") from exc
+        model=MODELS[name]
+        if not isinstance(inputs,dict) or set(inputs)!=set(inspect.signature(model).parameters):
+            raise ValueError("Provide exactly the named SI input fields for the requested physics model")
+        return model(**inputs)
     raise ValueError("Specify all measurements, units, and required assumptions using a supported /calc command")
 
 def calculate_command(command):
