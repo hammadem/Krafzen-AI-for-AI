@@ -224,7 +224,10 @@ def relationship_query(model,req):
 
 def query_file(path, req):
     import ifcopenshell
-    model = ifcopenshell.open(path)
+    return query_model(ifcopenshell.open(path), req)
+
+def query_model(model, req):
+    """Same deterministic runtime for file and in-memory evaluation."""
     mode = req["mode"]
     entity_class = req.get("entity_class","IfcElement")
     if entity_class not in CLASSES or mode not in ({"count","elements","properties","missing_property","quantity","storeys","room_dimensions"} | GRAPH_MODES):

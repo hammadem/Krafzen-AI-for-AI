@@ -1,0 +1,31 @@
+name: Real IFC runtime evidence
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'backend/scripts/verify_real_ifc_runtime.py'
+      - 'backend/app/services/ifc_source_query.py'
+      - '.github/workflows/real-ifc-runtime.yml'
+permissions:
+  contents: read
+jobs:
+  evaluation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install ifcopenshell==0.8.4 requests==2.32.5 huggingface-hub==0.36.0
+      - run: python backend/scripts/verify_real_ifc_runtime.py --output-dir "$RUNNER_TEMP/ifc-runtime"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: real-ifc-runtime-evidence
+          path: |
+            ${{ runner.temp }}/ifc-runtime/*evaluation.json
+            ${{ runner.temp }}/ifc-runtime/runtime_cases.json
+            ${{ runner.temp }}/ifc-runtime/source_manifest.json
+            ${{ runner.temp }}/ifc-runtime/upstream_qa_license.txt
+          retention-days: 14
