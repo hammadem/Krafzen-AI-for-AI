@@ -89,4 +89,5 @@ def transform_element(element,registration):
     converted=np.round(points@matrix.T+delta,5)
     if not np.isfinite(converted).all() or np.max(np.abs(converted))>1e9:
         raise ValueError("Registered IFC geometry exceeds coordinate limits")
+    converted[converted == 0.0] = 0.0
     return {**element,"vertices":converted.reshape(-1).tolist()}

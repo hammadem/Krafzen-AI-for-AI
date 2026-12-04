@@ -85,3 +85,12 @@ def test_native_ifc_rigid_registration_with_real_changed_product(tmp_path):
     assert build_saved_bim_pdf({"id":"revision","project_id":"project","created_by":"owner","primary_file_id":"a","secondary_file_id":"b","alignment_user_asserted":False,"result":result},"coordination").startswith(b"%PDF-")
     with pytest.raises(ValueError):
         compare_ifc_mesh_revisions(extract_ifc_mesh(str(a)),{"type":"ifc_true_mesh","elements":extract_ifc_mesh(str(b))["elements"][:2],"length_unit":"m"},True)
+
+
+def test_mesh_fingerprint_ignores_signed_zero_not_real_coordinate_change():
+    from app.services.ifc_revision_service import _fingerprint
+    a={"vertices":[0.,0.,0.,1.,0.,0.,0.,1.,0.],"triangles":[0,1,2]}
+    b={"vertices":[-0.,0.,-0.,1.,-0.,0.,-0.,1.,-0.],"triangles":[0,1,2]}
+    assert _fingerprint(a)==_fingerprint(b)
+    b["vertices"][0]=0.00001
+    assert _fingerprint(a)!=_fingerprint(b)
