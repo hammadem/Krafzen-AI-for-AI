@@ -527,6 +527,40 @@ def main():
             check(client.delete(new_url,headers=headers))
         check(client.patch(member_path,headers=headers,json={"role":"owner"}),400)
         note("Discipline roles","Actual project manager, architect, engineer, BIM coordinator and reviewer assignments; discipline rejection and immediate role downgrade")
+        # Explicit file collaboration with actual scanned DXF and real live roles.
+        if scanner_available():
+            source_bytes=drawing()
+            source=check(client.post(base+"/files/import-dxf",headers=headers,data={"job_id":j},files={"upload":("share-source.dxf",source_bytes,"application/dxf")}),201).json()
+            share_path=base+"/file-shares/"
+            payload={"workspace_id":ws,"project_id":p,"file_id":source["id"],"member_id":other_uid,"discipline":"structural","permission":"edit"}
+            check(client.post(share_path,headers=headers,json=payload),403)  # viewer cannot receive edit
+            check(client.patch(member_path,headers=headers,json={"role":"engineer"}))
+            check(client.post(share_path,headers=other,json=payload),403)
+            check(client.post(share_path,headers=headers,json={**payload,"discipline":"architecture"}),403)
+            shared=check(client.post(share_path,headers=headers,json=payload),201).json()
+            assert "bucket" not in shared and "path" not in shared
+            share_url=share_path+shared["id"]
+            assert check(client.get(share_url+"/download",headers=other)).content==source_bytes
+            check(client.get(base+"/files/"+source["id"],headers=other),403)
+            check(client.post(share_url+"/comments",headers=other,json={"body":"Check shared structural source"}),201)
+            revised_bytes=drawing(revised=True)
+            submitted=check(client.post(share_url+"/revisions",headers=other,files={"upload":("share-revision.dxf",revised_bytes,"application/dxf")}),201).json()
+            assert submitted["version"]>source["version"] and submitted["approval_state"]=="pending_review"
+            owner_version=check(client.get(base+"/files/"+submitted["id"],headers=headers)).json()
+            assert owner_version["import_metadata"]["submitted_by"]==other_uid and owner_version["import_metadata"]["source_file_id"]==source["id"]
+            assert len(check(client.get(share_url+"/history",headers=headers)).json()["comments"])==1
+            assert check(client.get(share_url+"/history",headers=other)).json()["revisions"][0]["revision_file_id"]==submitted["id"]
+            check(client.patch(member_path,headers=headers,json={"role":"viewer"}))
+            check(client.get(share_url+"/download",headers=other))
+            check(client.post(share_url+"/comments",headers=other,json={"body":"Forbidden edit"}),403)
+            check(client.post(share_url+"/revisions",headers=other,files={"upload":("forbidden.dxf",revised_bytes,"application/dxf")}),403)
+            check(client.delete(share_url,headers=other),404)
+            check(client.delete(share_url,headers=headers))
+            check(client.get(share_url+"/download",headers=other),404)
+            check(client.get(share_url+"/history",headers=other),404)
+            note("Shared CAD","Actual explicit file share, verified private download, live role downgrade, saved comment, real scanned revision with author, owner review and revocation")
+        else:
+            note("Shared CAD","Scanner unavailable; delegated upload not exercised","BLOCKED")
         check(client.delete(member_path,headers=headers))
         assert not any(x["id"]==task["id"] for x in check(client.get(tasks,headers=other)).json())
         note("Assignments","Real member assignment, role downgrade, owner approval, membership revocation and no implicit file access")
