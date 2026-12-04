@@ -24,6 +24,10 @@ with TemporaryDirectory(prefix="krafzen-dwg-smoke-") as work:
     repairs=validate_converted_dxf(recovered,canonical)
     result=ezdxf.readfile(canonical)
     print(f"Native converter DXF zero-handle normalizations: {repairs}")
+    from app.services.dwg_roundtrip_evidence import compare_roundtrip
+    evidence=compare_roundtrip(source,canonical)
+    assert evidence["supported_geometry_match"] and evidence["declared_units_known"]
+    print("Real converter supported-geometry roundtrip evidence:", evidence)
     assert result.header["$INSUNITS"]==4
     lines=list(result.modelspace().query("LINE"))
     circles=list(result.modelspace().query("CIRCLE"))

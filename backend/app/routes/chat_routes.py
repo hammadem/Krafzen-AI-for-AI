@@ -207,6 +207,7 @@ async def generate_design_file(
             path=convert_result.dwg_path,
             filename=os.path.basename(convert_result.dwg_path),
             media_type="application/acad",
+            headers={"X-DWG-Roundtrip": "supported-geometry-match" if getattr(convert_result,"roundtrip_evidence",None) else "not-verified", "X-DWG-Full-Fidelity":"not-verified"},
             background=background,
         )
 
