@@ -679,7 +679,7 @@ export async function createIfcNativeCoordination(
 export async function createIfcRevisionComparison(user: User | null, projectId: string, originalId: string, revisedId: string, automaticRegistration=false) {
     return apiClient("POST", `/api/v1/bim/projects/${encodeURIComponent(projectId)}/spatial-screens`, user, {
         primary_file_id: originalId, secondary_file_id: revisedId,
-        same_origin_axes_and_scale_confirmed: !automaticRegistration, mode: automaticRegistration?"registered_revision":"revision_comparison",
+        same_origin_axes_and_scale_confirmed: !automaticRegistration, mode: automaticRegistration?"registered_revision":"revision_comparison", include_semantic_evidence:true,
     });
 }
 

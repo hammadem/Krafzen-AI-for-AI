@@ -43,6 +43,7 @@ type SpatialScreen = {
         hard_clashes_confirmed: number;
         clearance_conflict_count?: number; surface_conflict_count?: number;
         shared_global_id_count?: number; clearance_threshold_m?: number;
+        semantic_revision?: {counts:Record<string,number>;matched_product_count:number;unchanged_product_declaration_count:number;analysis_partial:boolean;limits:string;changes_truncated:boolean;changes:Array<{guid?:string;change:string;category?:string;set?:string;name?:string;original?:unknown;revised?:unknown}>};
         revision?: { counts: Record<string, number>; unchanged_mesh_and_identity_count: number; ambiguous_duplicate_guids: string[]; missing_guid_count: number; changes: Array<{guid: string; change: string; ifc_type: string; name: string}>; changes_truncated: boolean };
     };
 };
@@ -383,6 +384,7 @@ export default function ModelsPage() {
                                     {selectedScreen.result.revision && (
                                         <div className="space-y-2 text-sm">
                                             <p>Unchanged observed meshes: {selectedScreen.result.revision.unchanged_mesh_and_identity_count}</p>
+                                            {selectedScreen.result.semantic_revision&&<div className="border border-white/10 rounded p-2 space-y-1"><h4 className="font-semibold">Occurrence declaration changes</h4><p>Matched products: {selectedScreen.result.semantic_revision.matched_product_count}</p>{Object.entries(selectedScreen.result.semantic_revision.counts).map(([k,v])=><p key={k}>{k.replaceAll("_"," ")}: {v}</p>)}<p>{selectedScreen.result.semantic_revision.limits}</p>{selectedScreen.result.semantic_revision.changes.slice(0,20).map((r,i)=><p key={i} className="break-all">{r.guid} · {r.change} · {r.set} {r.name} · {JSON.stringify(r.original)} → {JSON.stringify(r.revised)}</p>)}<p>First 20 changes shown; saved evidence contains the bounded list.</p></div>}
                                             {Object.entries(selectedScreen.result.revision.counts).map(([label, count]) => <p key={label}>{label.replaceAll("_", " ")}: {count}</p>)}
                                             <p>Ambiguous duplicate identifiers: {selectedScreen.result.revision.ambiguous_duplicate_guids.length}; missing identifiers: {selectedScreen.result.revision.missing_guid_count}</p>
                                             {selectedScreen.result.revision.changes.slice(0,40).map(change => <p key={change.guid} className="text-xs">{change.guid} · {change.ifc_type} · {change.change.replaceAll("_", " ")}</p>)}

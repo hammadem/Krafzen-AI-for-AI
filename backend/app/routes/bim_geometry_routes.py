@@ -219,12 +219,27 @@ def _native_coordination(first: bytes, second: bytes, clearance_m: float) -> dic
     return result
 
 
+def _semantic_revision(first,second):
+    if len(first)+len(second)>MAX_COORDINATION_PAIR_BYTES:raise HTTPException(413,"Semantic revision pair exceeds source budget")
+    with tempfile.TemporaryDirectory(prefix="krafzen-ifc-semantic-") as folder:
+        a,b=Path(folder)/"a.ifc",Path(folder)/"b.ifc";a.write_bytes(first);b.write_bytes(second)
+        try:
+            process=subprocess.run([sys.executable,"-m","app.services.ifc_semantic_revision",str(a),str(b)],capture_output=True,check=False,timeout=90)
+        except (OSError,subprocess.TimeoutExpired) as exc:raise HTTPException(503,"IFC semantic comparison unavailable") from exc
+    if process.returncode or len(process.stdout)>3*1024*1024:raise HTTPException(422,"IFC semantic comparison exceeded scope or could not parse")
+    try:result=json.loads(process.stdout)
+    except (ValueError,UnicodeError) as exc:raise HTTPException(503,"Invalid semantic comparison evidence") from exc
+    if not isinstance(result,dict) or result.get("method")!="ifc_occurrence_semantic_revision_v1":raise HTTPException(503,"Semantic comparison evidence missing")
+    return result
+
+
 class SpatialScreenRequest(BaseModel):
     primary_file_id: UUID
     secondary_file_id: UUID
     same_origin_axes_and_scale_confirmed: bool = False
     mode: Literal["broad_phase", "native_coordination", "revision_comparison", "registered_revision"] = "broad_phase"
     clearance_m: float = Field(default=0.05, ge=0.001, le=1, allow_inf_nan=False)
+    include_semantic_evidence: bool=False
 
 
 @router.post("/projects/{project_id}/spatial-screens", status_code=201)
@@ -298,6 +313,15 @@ async def screen_project_ifc_spatial_overlap(
                 result = await run_in_threadpool(compare_ifc_mesh_revisions, source["mesh"], target["mesh"], automatic_registration=request.mode=="registered_revision")
             except ValueError as exc:
                 raise HTTPException(status_code=422,detail=str(exc)) from exc
+            if request.include_semantic_evidence:
+                ap,araw=await _read_verified_ifc(request.primary_file_id,user)
+                bp,braw=await _read_verified_ifc(request.secondary_file_id,user)
+                if ap!=pid or bp!=pid or sha256(araw).hexdigest()!=source["source_sha256"] or sha256(braw).hexdigest()!=target["source_sha256"]:
+                    raise HTTPException(409,"IFC sources changed during revision comparison")
+                semantic=await run_in_threadpool(_semantic_revision,araw,braw)
+                result["semantic_revision"]=semantic
+                result["analysis_partial"]=result["analysis_partial"] or semantic["analysis_partial"]
+                result["limitations"]+=" Separate bounded occurrence declaration comparison was performed; see semantic evidence and its limits."
             result["source_files"] = [
                 {"file_id": a_id, "sha256": source["source_sha256"]},
                 {"file_id": b_id, "sha256": target["source_sha256"]},
