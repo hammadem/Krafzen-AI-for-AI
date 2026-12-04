@@ -1067,7 +1067,7 @@ def main():
             note("C","Real native IFC validation evidence, history and cross-account isolation")
             revision=check(client.post(base+"/bim/projects/"+bp+"/spatial-screens",headers=headers,json={
                 "primary_file_id":a,"secondary_file_id":b,"same_origin_axes_and_scale_confirmed":True,
-                "mode":"revision_comparison"}),201).json()
+                "mode":"revision_comparison","include_semantic_evidence":True}),201).json()
             assert revision["result"]["method"]=="ifc_guid_mesh_revision_v1"
             assert revision["result"]["revision"]["counts"]=={"added_to_mesh":1,"removed_from_mesh":1}
             note("C","Actual bounded IFC revision comparison and saved evidence")

@@ -78,6 +78,10 @@ def build_saved_bim_pdf(record, kind):
             if not isinstance(revision, dict):
                 raise ValueError("Saved revision evidence is missing")
             groups.append(("Saved revision changes", revision.get("changes"), revision.get("changes_truncated")))
+            semantic=result.get("semantic_revision")
+            if semantic is not None:
+                if not isinstance(semantic,dict) or semantic.get("method")!="ifc_occurrence_semantic_revision_v1":raise ValueError("Invalid semantic evidence")
+                groups.append(("Saved occurrence declaration changes",semantic.get("changes"),semantic.get("changes_truncated")))
         keys = ("geometry_source","geometry_engine","coordinate_alignment","length_unit","intersection_tolerance_m",
                 "clearance_threshold_m","source_models","candidate_count","hard_clashes_confirmed",
                 "surface_conflict_count","clearance_conflict_count","shared_global_id_count",
@@ -142,6 +146,10 @@ def build_saved_bim_pdf(record, kind):
         for key in ("counts", "unchanged_mesh_and_identity_count", "axis_extent_changed_count", "bounding_box_center_shift_count", "ambiguous_duplicate_guids", "missing_guid_count"):
             if key in revision:
                 line(key + ": " + _canonical(revision[key]))
+    if method in ("ifc_guid_mesh_revision_v1","ifc_guid_rigid_registered_revision_v1") and result.get("semantic_revision"):
+        semantic=result["semantic_revision"]
+        for key in ("counts","matched_product_count","unchanged_product_declaration_count","original_unsupported","revised_unsupported","limits"):
+            line("Semantic "+key+": "+_canonical(semantic.get(key)))
     for title, rows, truncated in groups:
         line(title, True)
         line(f"PDF includes {min(len(rows), MAX_ROWS)} of {len(rows)} stored rows.")
