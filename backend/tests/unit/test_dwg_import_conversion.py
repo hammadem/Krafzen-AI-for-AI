@@ -18,8 +18,7 @@ def test_dwg_conversion_requires_actual_expected_output():
         (Path(cmd[2])/"source.dxf").write_bytes(b"test-only-dxf")
         return SimpleNamespace(returncode=0)
     with patch.object(converter,"_resolve_converter_cmd_and_ld",return_value=("/oda",None)), patch.object(service,"run_oda_subprocess",side_effect=run):
-        assert result.roundtrip_evidence["supported_geometry_match"] is True
-            assert converter.convert_dwg_bytes_to_dxf(raw)==original.read_bytes()
+        assert converter.convert_dwg_bytes_to_dxf(raw)==b"test-only-dxf"
     with patch.object(converter,"_resolve_converter_cmd_and_ld",return_value=("/oda",None)), patch.object(service,"run_oda_subprocess",return_value=SimpleNamespace(returncode=0)):
         with pytest.raises(RuntimeError): converter.convert_dwg_bytes_to_dxf(raw)
 
@@ -44,6 +43,7 @@ def test_libredwg_real_cli_contract_and_output_format(tmp_path):
         result=converter.convert_dxf_path_to_dwg(str(original))
         try:
             assert Path(result.dwg_path).read_bytes()==raw
-            assert converter.convert_dwg_bytes_to_dxf(raw)==b"test-only-dxf"
+            assert result.roundtrip_evidence["supported_geometry_match"] is True
+            assert converter.convert_dwg_bytes_to_dxf(raw)==original.read_bytes()
         finally:
             shutil.rmtree(result.work_dir)
