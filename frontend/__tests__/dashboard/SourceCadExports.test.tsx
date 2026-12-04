@@ -64,7 +64,7 @@ describe("Actual DXF export form", () => {
         render(<NewExportForm onCreated={vi.fn()} />);
         await waitFor(() => expect(files).toHaveBeenCalledOnce());
         expect(screen.getByRole("button", { name: "Queue CAD export" })).toBeDisabled();
-        expect(screen.getByText(/No imported DXF in this job/)).toBeInTheDocument();
+        expect(screen.getByText(/No supported drawing or model in this job/)).toBeInTheDocument();
     });
 
     it("surfaces the backend export error without claiming success", async () => {

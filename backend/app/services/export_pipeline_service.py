@@ -1,8 +1,7 @@
-"""Project-backed DXF/DWG and visual-reference PDF export pipeline.
+"""Project-backed native/source evidence and visual-reference exports.
 
-Current implementation traces the persisted project image to vectors. It does NOT
-reconstruct dimensional CAD primitives or BIM geometry. IFC/Revit exports are not
-implemented and are explicitly rejected rather than uploading sample content.
+Revit exchange ZIPs contain genuine IFC, not native RVT. Raster traces are
+explicitly reference-only and do not certify engineering geometry.
 """
 
 import asyncio
@@ -302,7 +301,7 @@ async def run_export_generation(job: dict[str, Any]) -> dict[str, Any]:
     if export_format not in ("dxf", "dwg", "pdf", "ifc", "csv", "json", "zip", "revit_package"):
         raise RuntimeError(
             f"Export format '{export_format}' has no implemented generator. "
-            "IFC and Revit packages must not contain placeholder bytes."
+            "Unsupported formats must not contain placeholder bytes."
         )
 
     project_id = str(job.get("project_id") or "")
