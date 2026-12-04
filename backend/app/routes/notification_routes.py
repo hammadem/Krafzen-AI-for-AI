@@ -67,3 +67,26 @@ async def read_all(user=Depends(require_auth)):
         return {"success":True}
     except Exception as exc:
         raise HTTPException(status_code=503,detail="Notification update unavailable") from exc
+
+class EmailPreference(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    enabled:StrictBool=False
+
+@router.get("/email-preference")
+async def email_preference(user=Depends(require_auth)):
+    from app.notification_email_worker import configured
+    uid=user["user_id"]
+    try:
+        pref=await run_in_threadpool(lambda:db.table("notification_email_preferences").select("enabled").eq("user_id",uid).limit(1).execute())
+        history=await run_in_threadpool(lambda:db.table("notification_email_outbox").select("notification_id,status,attempts,updated_at").eq("user_id",uid).order("created_at",desc=True).limit(20).execute())
+        if pref is None or history is None:raise RuntimeError("Missing delivery state")
+        return {"enabled":bool(pref.data and pref.data[0]["enabled"]),"provider_configured":configured(),"history":history.data or []}
+    except Exception as exc:raise HTTPException(503,"Email notification preferences unavailable") from exc
+
+@router.put("/email-preference")
+async def change_email_preference(body:EmailPreference,user=Depends(require_auth)):
+    try:
+        result=await run_in_threadpool(lambda:db.table("notification_email_preferences").upsert({"user_id":user["user_id"],"enabled":body.enabled,"updated_at":__import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()},on_conflict="user_id").execute())
+        if result is None or not result.data:raise RuntimeError("Preference unavailable")
+        return {"enabled":result.data[0]["enabled"]}
+    except Exception as exc:raise HTTPException(503,"Email notification preference not saved") from exc

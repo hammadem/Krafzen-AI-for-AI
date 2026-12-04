@@ -168,6 +168,8 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
     FRONTEND_URL: str = "http://localhost:3000"
     # Optional HTTPS transactional email; never put sending credentials in frontend.
+    NOTIFICATION_EMAIL_ENABLED: bool = False
+    NOTIFICATION_EMAIL_FROM: str = ""
     INVITE_EMAIL_ENABLED: bool = False
     RESEND_API_KEY: str = ""
     INVITE_EMAIL_FROM: str = ""
