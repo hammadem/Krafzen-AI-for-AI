@@ -22,6 +22,13 @@ def main():
             cur.execute(migration.with_name("030_durable_billing_revision_notifications.sql").read_text())
             cur.execute(migration.with_name("031_asbuilt_review_comments.sql").read_text())
             cur.execute(migration.with_name("032_multidisciplinary_roles.sql").read_text())
+            cur.execute(migration.with_name("033_project_file_sharing.sql").read_text())
+            for role_name in ("anon","authenticated"):
+                for table in ("project_file_shares","project_file_share_comments","project_file_share_revisions"):
+                    cur.execute("SELECT has_table_privilege(%s,%s,'SELECT,INSERT,UPDATE,DELETE')",(role_name,"public."+table))
+                    assert not cur.fetchone()[0]
+                cur.execute("SELECT has_function_privilege(%s,'public.krafzen_submit_shared_revision(uuid,uuid,uuid,text,text,text,bigint,text,jsonb)','EXECUTE')",(role_name,))
+                assert not cur.fetchone()[0]
             for role_name in ("admin","member","project_manager","architect","engineer","bim_coordinator","reviewer","viewer","unknown"):
                 for discipline in ("architecture","structural","mechanical","electrical","plumbing","site","other"):
                     expected=role_name in ("admin","member","project_manager","bim_coordinator","reviewer") or (role_name=="architect" and discipline=="architecture") or (role_name=="engineer" and discipline in ("structural","mechanical","electrical","plumbing","site"))
