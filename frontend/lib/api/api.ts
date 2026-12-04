@@ -740,7 +740,7 @@ export async function createProjectExport(
     request: {
         project_id: string;
         source_job_id: string;
-        format: "dxf" | "dwg";
+        format: "dxf" | "dwg" | "ifc" | "pdf" | "csv" | "json" | "zip" | "revit_package";
         idempotency_key: string;
         metadata: { source_file_id: string };
     }

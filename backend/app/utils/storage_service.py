@@ -69,6 +69,8 @@ class StorageService:
             return "application/x-step"
         if ext == "rvt":
             return "application/octet-stream"
+        if ext in ("csv","json","zip"):
+            return {"csv":"text/csv","json":"application/json","zip":"application/zip"}[ext]
         if ext == "pdf":
             return "application/pdf"
         if ext in ("png", "jpg", "jpeg"):

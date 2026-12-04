@@ -21,6 +21,7 @@ def main():
             cur.execute(migration.with_name("029_personal_design_assets.sql").read_text())
             cur.execute(migration.with_name("030_durable_billing_revision_notifications.sql").read_text())
             cur.execute(migration.with_name("031_asbuilt_review_comments.sql").read_text())
+            cur.execute(migration.with_name("034_source_export_formats.sql").read_text())
             cur.execute(migration.with_name("032_multidisciplinary_roles.sql").read_text())
             for role_name in ("admin","member","project_manager","architect","engineer","bim_coordinator","reviewer","viewer","unknown"):
                 for discipline in ("architecture","structural","mechanical","electrical","plumbing","site","other"):

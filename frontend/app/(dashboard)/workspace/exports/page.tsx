@@ -212,7 +212,10 @@ export default function Exports() {
                                     <SelectItem value="dwg">DWG</SelectItem>
                                     <SelectItem value="pdf">PDF (visual reference)</SelectItem>
                                     <SelectItem value="ifc">IFC</SelectItem>
-                                    <SelectItem value="revit_package">Revit Package</SelectItem>
+                                    <SelectItem value="revit_package">Revit exchange ZIP</SelectItem>
+                                    <SelectItem value="csv">CSV</SelectItem>
+                                    <SelectItem value="json">JSON</SelectItem>
+                                    <SelectItem value="zip">ZIP</SelectItem>
                                 </SelectGroup>
                             </SelectContent>
                         </Select>
