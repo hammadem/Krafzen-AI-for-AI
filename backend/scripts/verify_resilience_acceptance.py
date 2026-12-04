@@ -152,7 +152,12 @@ def main():
                 # pg_catalog and information_schema are installed by the server.
                 # Keep all application ACLs, including auth/storage policies.
                 provider_schemas=("extensions","pg_catalog","information_schema","vault","graphql","graphql_public","pgsodium","pgsodium_masks","net","cron")
-                provider_acl=[line for line in entries if any(re.search(r"\b(?:ACL|DEFAULT ACL) "+re.escape(schema)+r"\s",line) for schema in provider_schemas)]
+                # A restored object gets the restore role as owner under --no-owner.
+                # Default ACLs of managed roles cannot be altered by this role;
+                # preserve concrete public application grants and RLS instead.
+                provider_acl=[line for line in entries if
+                    any(re.search(r"\b(?:ACL|DEFAULT ACL) "+re.escape(schema)+r"\s",line) for schema in provider_schemas)
+                    or (" DEFAULT ACL " in line and line.split()[-1]!=pg_env["PGUSER"])]
                 use_list=Path(tmp)/"restore.list"
                 use_list.write_text("\n".join(";" + line if line in provider_acl else line for line in entries)+"\n")
                 pg_command("pg_restore",["--no-owner","--exit-on-error","--use-list",str(use_list),"--dbname",target,str(archive)],tmp,target)
@@ -174,7 +179,7 @@ def main():
                         cur.execute("SELECT project_id FROM public.jobs WHERE id=%s",(jid,));assert str(cur.fetchone()[0])==pid
                     for item,record,raw,statuses in uploads:
                         cur.execute("SELECT project_id,size_bytes FROM public.files WHERE id=%s",(record["id"],));p,size=cur.fetchone();assert str(p)==item[2] and int(size)==len(raw)
-                note("actual application database backup and isolated restore",excluded_table_data=["vault.secrets"],managed_secret_recovery_verified=False,provider_system_acl_entries_excluded=len(provider_acl),provider_system_acl_schemas=list(provider_schemas),full_platform_disaster_recovery_verified=False,application_acl_and_rls_verified=True,projects=12,jobs=12,files=4,archive_bytes=archive.stat().st_size,archive_sha256=sha256(archive.read_bytes()).hexdigest())
+                note("actual application database backup and isolated restore",excluded_table_data=["vault.secrets"],managed_secret_recovery_verified=False,provider_system_acl_entries_excluded=len(provider_acl),provider_system_acl_schemas=list(provider_schemas),managed_default_privilege_recovery_verified=False,full_platform_disaster_recovery_verified=False,application_acl_and_rls_verified=True,projects=12,jobs=12,files=4,archive_bytes=archive.stat().st_size,archive_sha256=sha256(archive.read_bytes()).hexdigest())
             finally:
                 with con.cursor() as cur:cur.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(target)))
         finally:con.close()
