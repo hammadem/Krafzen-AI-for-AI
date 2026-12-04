@@ -64,7 +64,7 @@ async def test_dxf_export_uses_generated_project_vector_and_persists_artifact(tm
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("format", ["ifc", "revit_package", ""])
+@pytest.mark.parametrize("format", ["rvt", "exe", ""])
 async def test_unsupported_formats_fail_without_upload(format):
     with patch.object(pipeline.storage_service, "upload_cad_file", AsyncMock()) as upload:
         with pytest.raises(RuntimeError, match="no implemented generator"):
@@ -185,3 +185,11 @@ async def test_project_loader_checks_owner():
     with patch.object(pipeline, "db", StubClient()):
         with pytest.raises(PermissionError, match="does not own"):
             await pipeline._load_source_project(PROJECT_ID, USER_ID)
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("format",["ifc","csv","json","zip","revit_package"])
+async def test_source_formats_require_real_selection(format):
+    with patch.object(pipeline,"_load_source_project",AsyncMock(return_value=PROJECT)), patch.object(pipeline.storage_service,"upload_cad_file",AsyncMock()) as upload:
+        with pytest.raises(RuntimeError,match="Select a real source file and job"):
+            await pipeline.run_export_generation({**JOB,"format":format})
+        upload.assert_not_awaited()

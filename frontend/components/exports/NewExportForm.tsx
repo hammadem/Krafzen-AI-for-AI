@@ -31,7 +31,9 @@ export default function NewExportForm({ onCreated }: { onCreated: () => void }) 
     const [jobId, setJobId] = useState("");
     const [files, setFiles] = useState<Drawing[]>([]);
     const [fileId, setFileId] = useState("");
-    const [format, setFormat] = useState<"dxf" | "dwg">("dxf");
+    const [format, setFormat] = useState<"dxf" | "dwg" | "ifc" | "pdf" | "csv" | "json" | "zip" | "revit_package">("dxf");
+    const kind=files.find(f=>f.id===fileId)?.file_type;
+    useEffect(()=>{if(kind==="dxf"||kind==="ifc"||kind==="pdf")setFormat(kind);},[kind,fileId]);
     const [error, setError] = useState<string | null>(null);
     const [notice, setNotice] = useState<string | null>(null);
     const [loading, setLoading] = useState(false);
@@ -90,7 +92,7 @@ export default function NewExportForm({ onCreated }: { onCreated: () => void }) 
             const res = await getAllFiles(user, jobId);
             if (!res.ok) throw new Error(res.error?.message || "Job file list unavailable");
             const drawings = records<Drawing>(res.data).filter(
-                (file) => file.file_type?.toLowerCase() === "dxf" && !file.archived_at
+                (file) => ["dxf","ifc","pdf"].includes(file.file_type?.toLowerCase()) && !file.archived_at
             );
             if (live) { setFiles(drawings); setFileId(drawings[0]?.id || ""); }
         }
@@ -128,7 +130,7 @@ export default function NewExportForm({ onCreated }: { onCreated: () => void }) 
             <div>
                 <h2 className="text-lg font-semibold">Export an imported CAD drawing</h2>
                 <p className="text-sm text-slate-400 mt-1">
-                    Uses the selected scanned DXF directly, preserving its modelspace, layers and declared units.
+                    Export the selected saved CAD, IFC or scanned PDF source. CSV and JSON contain source-derived evidence; ZIP includes original bytes and a manifest.
                     DWG requires an available native converter (LibreDWG or authorized ODA); no format renaming is used.
                 </p>
             </div>
@@ -157,25 +159,27 @@ export default function NewExportForm({ onCreated }: { onCreated: () => void }) 
                                 {jobs.map((job) => <option key={job.id} value={job.id}>{job.id.slice(0, 8)}</option>)}
                             </select>
                         </label>
-                        <label className="text-sm">Source DXF drawing
+                        <label className="text-sm">Source drawing or model
                             <select aria-label="Export source drawing" value={fileId}
                                 onChange={(event) => setFileId(event.target.value)}
                                 className="mt-1 block w-full p-2 rounded bg-slate-900 border border-white/20">
-                                {files.length === 0 && <option value="">No DXF in selected job</option>}
+                                {files.length === 0 && <option value="">No supported source in selected job</option>}
                                 {files.map((f) => <option key={f.id} value={f.id}>{f.name || f.id}</option>)}
                             </select>
                         </label>
                         <label className="text-sm">Output format
                             <select aria-label="CAD export format" value={format}
-                                onChange={(event) => setFormat(event.target.value as "dxf" | "dwg")}
+                                onChange={(event) => setFormat(event.target.value as typeof format)}
                                 className="mt-1 block w-full p-2 rounded bg-slate-900 border border-white/20">
-                                <option value="dxf">DXF — original verified geometry</option>
-                                <option value="dwg">DWG — native conversion required</option>
+                                {kind==="dxf"&&<><option value="dxf">DXF — original verified geometry</option><option value="dwg">DWG — native conversion required</option></>}
+                                {kind==="ifc"&&<><option value="ifc">IFC — original model</option><option value="revit_package">Revit exchange ZIP (IFC, not RVT)</option></>}
+                                {kind==="pdf"&&<option value="pdf">PDF — original scanned document</option>}
+                                <option value="csv">CSV — source inventory</option><option value="json">JSON — source evidence</option><option value="zip">ZIP — source and manifest</option>
                             </select>
                         </label>
                     </div>
                     {files.length === 0 && (
-                        <p className="text-sm text-slate-400">No imported DXF in this job. Upload one through{" "}
+                        <p className="text-sm text-slate-400">No supported drawing or model in this job. Upload one through{" "}
                             <Link href="/workspace/imports" className="underline">Imports</Link>.</p>
                     )}
                     <button type="button" disabled={!fileId || creating}
