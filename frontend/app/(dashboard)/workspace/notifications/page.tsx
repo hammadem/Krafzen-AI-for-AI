@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { getDashboardNotifications, markNotificationRead, markNotificationUnread } from "@/lib/api/api";
 import { useAuth } from "@/context/AuthContext";
 import NotificationPreferences from "@/components/NotificationPreferences";
+import NotificationEmailSettings from "@/components/NotificationEmailSettings";
 import { useApiResource } from "@/hooks/useApiResource";
 
 // Wired to Tazwar's endpoint (dashboard_routes.py)
@@ -81,6 +82,7 @@ function NotificationInbox() {
                     <button type="button" disabled={isLoading || !!pending} onClick={refetch} className="underline">Refresh notifications</button>
                 </div>
                 <NotificationPreferences user={user} onReadAll={()=>{setOffset(0);refetch();}}/>
+                <NotificationEmailSettings user={user}/>
                 {markError && <p role="alert" className="text-red-300 text-sm">{markError}</p>}
 
                 {/* Error state */}

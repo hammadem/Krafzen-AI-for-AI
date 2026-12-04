@@ -570,6 +570,29 @@ def main():
         assert check(client.get(base+"/activity/workspace/"+ws,headers=other)).json() == []
         note("B/Members","Real API workspace creation, catalog, invite, revoke, reissue, accept, role change, removal and scoped audit history")
 
+        email_path=base+"/notifications/email-preference"
+        assert check(client.get(email_path,headers=headers)).json()["enabled"] is False
+        assert check(client.put(email_path,headers=headers,json={"enabled":True})).json()["enabled"] is True
+        assert check(client.get(email_path,headers=other)).json()["enabled"] is False
+        # Actual database trigger and claim/finish lifecycle. No email provider
+        # is invoked; the opt-out is checked before a worker could send.
+        with psycopg2.connect(dsn) as con,con.cursor() as cur:
+            cur.execute("INSERT INTO public.notifications(user_id,type,message) VALUES(%s,'billing_update','QA notification') RETURNING id",(uid,))
+            nid=cur.fetchone()[0]
+            cur.execute("SELECT notification_id,status FROM public.notification_email_outbox WHERE notification_id=%s",(nid,))
+            assert cur.fetchone()==(nid,"pending")
+            cur.execute("SELECT notification_id,claim_token FROM public.krafzen_claim_notification_email()")
+            claimed,token=cur.fetchone()
+            assert claimed==nid
+        check(client.put(email_path,headers=headers,json={"enabled":False}))
+        with psycopg2.connect(dsn) as con,con.cursor() as cur:
+            cur.execute("SELECT public.krafzen_notification_email_allowed(%s,%s)",(uid,nid))
+            assert cur.fetchone()[0] is False
+            cur.execute("SELECT status FROM public.krafzen_finish_notification_email(%s,%s,'suppressed',NULL)",(nid,token))
+            assert cur.fetchone()[0]=="suppressed"
+        assert any(x["notification_id"]==str(nid) and x["status"]=="suppressed" for x in check(client.get(email_path,headers=headers)).json()["history"])
+        assert not check(client.get(email_path,headers=other)).json()["history"]
+        note("Email alerts","Real opt-in, database outbox, claim token, opt-out suppression, persisted status and tenant isolation; external delivery not exercised")
         prefs_path=base+"/notifications/preferences"
         defaults=check(client.get(prefs_path,headers=headers)).json()
         assert all(defaults.values())
