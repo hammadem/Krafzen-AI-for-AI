@@ -40,7 +40,11 @@ def _dimensional_evidence(before, after):
 def _fingerprint(element: dict) -> str:
     vertices = element["vertices"]
     faces = element["triangles"]
-    points = [tuple(vertices[i:i+3]) for i in range(0, len(vertices), 3)]
+    # IEEE signed zero can vary with BLAS/SVD ordering while describing
+    # exactly the same point. Canonicalize the numeric representation before
+    # hashing; do not loosen geometric precision or ignore actual movement.
+    points = [tuple(0.0 if v == 0 else float(v) for v in vertices[i:i+3])
+              for i in range(0, len(vertices), 3)]
     # Invariant under face order, vertex index order and triangle winding;
     # deliberately not invariant under a different tessellation of a surface.
     triangles = sorted(tuple(sorted(points[faces[i+j]] for j in range(3)))
