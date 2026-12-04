@@ -231,7 +231,7 @@ export default function AsBuiltPage() {
                 </div>
                 <div className="flex gap-3 rounded-lg border border-amber-300/20 bg-amber-500/10 p-4 text-sm">
                     <AlertTriangle className="h-5 w-5 shrink-0 text-amber-300" />
-                    <p>DXF comparison supports exact coordinates, manual translation, or automatic circle-landmark registration with declared unit conversion and residual checks. Block/solid interpretation and physical site verification are not provided. A qualified reviewer must interpret differences.</p>
+                    <p>DXF comparison supports exact coordinates, manual translation, or automatic circle/line landmark registration with declared unit conversion and residual checks. Block/solid interpretation and physical site verification are not provided. A qualified reviewer must interpret differences.</p>
                 </div>
                 {error && <p role="alert" className="rounded-lg border border-red-500/30 p-3 text-red-300">{error}</p>}
                 {!user?.access_token ? (
@@ -307,7 +307,7 @@ export default function AsBuiltPage() {
                                     </>
                                 )}
                             </div>}
-                            {drawingFormat==="dxf" && <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={autoRegistration} disabled={manualAlignment||running} onChange={e=>setAutoRegistration(e.target.checked)}/> Automatic circle-landmark alignment (at least four unique, redundant unchanged circle landmarks; declared units and residual checks required).</label>}
+                            {drawingFormat==="dxf" && <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={autoRegistration} disabled={manualAlignment||running} onChange={e=>setAutoRegistration(e.target.checked)}/> Automatic circle/line landmark alignment (at least four unique redundant unchanged landmarks; declared units and residual checks required).</label>}
                             {files.length < 2 && !loading && (
                                 <p className="text-sm text-slate-400">Import two distinct {drawingFormat.toUpperCase()} files into this project using <Link href="/workspace/imports" className="underline">Imports</Link>.</p>
                             )}
@@ -353,7 +353,7 @@ export default function AsBuiltPage() {
                                     <div><p className="text-2xl font-semibold">{difference.unchanged_count}</p><p className="text-xs text-slate-400">Unchanged</p></div>
                                 </div>
                                 <p className="text-sm text-amber-200">{difference.comparison_complete ? "Supported geometric entity types compared." : "Partial comparison: unsupported entities present."}</p>
-                                {difference.alignment?.kind==="automatic_2d_circle_landmark_registration" ? <p className="text-sm text-amber-200">Automatic landmark fit: rotation {difference.alignment.rotation_degrees?.toFixed(4)}°, unit factor {difference.alignment.declared_unit_factor}, {difference.alignment.matched_landmark_count} landmarks, held-out residual {difference.alignment.max_heldout_residual_m?.toExponential(3)} m. Not independently verified survey alignment.</p> : difference.alignment && (
+                                {(difference.alignment?.kind==="automatic_2d_circle_landmark_registration" || difference.alignment?.kind==="automatic_2d_geometry_landmark_registration") ? <p className="text-sm text-amber-200">Automatic landmark fit: rotation {difference.alignment.rotation_degrees?.toFixed(4)}°, unit factor {difference.alignment.declared_unit_factor}, {difference.alignment.matched_landmark_count} landmarks, held-out residual {difference.alignment.max_heldout_residual_m?.toExponential(3)} m. Not independently verified survey alignment.</p> : difference.alignment && (
                                     <p className="text-sm text-amber-200">
                                         Manually supplied revised drawing translation:
                                         {" "}X={difference.alignment.revised_translation_xy[0]},

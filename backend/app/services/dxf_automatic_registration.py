@@ -5,7 +5,7 @@ only from declared drawing units. Refuse ambiguous/sparse landmarks, reflection,
 poor residual or collinearity. Registration is not independent field evidence.
 """
 from collections import Counter, defaultdict
-from math import atan2, cos, sin, hypot, degrees, isfinite
+from math import atan2, cos, sin, hypot, degrees, isfinite, dist
 
 # Metres per declared DXF unit (common engineering units only).
 UNITS={1:.0254,2:.3048,4:.001,5:.01,6:1.,7:1000.,10:.9144,14:.1}
@@ -17,14 +17,20 @@ def unit_factor(original_units,revised_units):
         raise ValueError("Automatic registration requires supported explicit length units")
     return UNITS[revised_units]/UNITS[original_units]
 
-def _anchors(signatures,factor):
+def _anchors(signatures,factor,include_lines=False):
     found=defaultdict(list)
     for sig,count in signatures.items():
         if sig[0]=="CIRCLE":
-            key=(sig[1],round(sig[3]*factor,6))
-            found[key].extend([tuple(v*factor for v in sig[2])]*min(count,2))
-            if len(found)>MAX_ANCHORS:
-                raise ValueError("Automatic registration exceeds landmark budget")
+            key=("CIRCLE",sig[1],round(sig[3]*factor,6))
+            found[key].extend([(tuple(v*factor for v in sig[2]),None)]*min(count,2))
+        elif include_lines and sig[0]=="LINE":
+            p,q=(tuple(v*factor for v in pt) for pt in sig[2:4])
+            length=dist(p,q)
+            if length<=1e-9:continue
+            key=("LINE",sig[1],round(length,6))
+            found[key].extend([(tuple((a+b)/2 for a,b in zip(p,q)),(p,q))]*min(count,2))
+        if len(found)>MAX_ANCHORS:
+            raise ValueError("Automatic registration exceeds landmark budget")
     return {k:v[0] for k,v in found.items() if len(v)==1}
 
 def fit_registration(old,new,original_units,revised_units):
@@ -32,10 +38,13 @@ def fit_registration(old,new,original_units,revised_units):
     a,b=_anchors(old,1),_anchors(new,factor)
     common=sorted(a.keys() & b.keys())
     if len(common)<4:
-        raise ValueError("Automatic registration needs at least four uniquely identifiable unchanged circles")
-    # Match only circles of the same layer and normalized radius. A repeated
-    # radius/layer key within either drawing is not an identifiable landmark.
-    aa=[a[k] for k in common]; bb=[b[k] for k in common]
+        a,b=_anchors(old,1,True),_anchors(new,factor,True)
+        common=sorted(a.keys() & b.keys())
+    if len(common)<4:
+        raise ValueError("Automatic registration needs four unique unchanged circle or line landmarks")
+    # Repeated length/radius keys are excluded. Line midpoint fits must also
+    # reproduce both endpoints; an orientation change cannot pass midpoint alone.
+    aa=[a[k][0] for k in common]; bb=[b[k][0] for k in common]
     n=len(common)
     tol=RESIDUAL_M/UNITS[original_units]
     ca=[sum(x[i] for x in aa)/n for i in (0,1)]
@@ -57,6 +66,15 @@ def fit_registration(old,new,original_units,revised_units):
     residuals=[hypot(c*q[0]-s*q[1]+dx-p[0],s*q[0]+c*q[1]+dy-p[1]) for p,q in zip(aa,bb)]
     if max(residuals)>tol or any(abs(p[2]-q[2])>tol for p,q in zip(aa,bb)):
         raise ValueError("Landmark residual or elevation mismatch; use reviewed manual alignment")
+    line_errors=[]
+    def transform(pt):
+        return (c*pt[0]-s*pt[1]+dx,s*pt[0]+c*pt[1]+dy,pt[2])
+    for k in common:
+        if k[0]!="LINE":continue
+        p,q=a[k][1]; u,v=map(transform,b[k][1])
+        line_errors.append(min(max(dist(p,u),dist(q,v)),max(dist(p,v),dist(q,u))))
+    if line_errors and max(line_errors)>tol:
+        raise ValueError("Line endpoints disagree with candidate registration")
     # Held-out landmark consistency: every anchor is tested with a transform
     # fitted without it (bounded deterministic sample of up to 16).
     holdout=[]
@@ -74,7 +92,10 @@ def fit_registration(old,new,original_units,revised_units):
         holdout.append(hypot(cc*px-ss*py+oa[0]-aa[i][0],ss*px+cc*py+oa[1]-aa[i][1]))
     if max(holdout)>tol:
         raise ValueError("Held-out registration landmark residual exceeds tolerance")
-    return {"kind":"automatic_2d_circle_landmark_registration","revised_translation_xy":[dx,dy],
+    return {"kind":"automatic_2d_geometry_landmark_registration" if line_errors else "automatic_2d_circle_landmark_registration",
+            "landmark_entity_types":sorted({k[0] for k in common}),
+            "max_line_endpoint_residual_m":max(line_errors,default=0)*UNITS[original_units],
+            "revised_translation_xy":[dx,dy],
             "rotation_degrees":degrees(angle),"declared_unit_factor":factor,
             "original_units":original_units,"revised_units":revised_units,
             "matched_landmark_count":n,"heldout_landmark_count":len(holdout),
