@@ -33,6 +33,7 @@ class DwgConvertResult:
     dwg_path: str
     input_dxf_path: str
     work_dir: str
+    roundtrip_evidence: dict | None = None
 
 
 class DwgConverterService:
@@ -211,7 +212,21 @@ class DwgConverterService:
                 validate_dwg_header(header)
                 if header[:6]!=b"AC1015":
                     raise RuntimeError("LibreDWG output is not the requested R2000 format")
-            return DwgConvertResult(str(output), str(original), work_dir)
+            # Read the actual emitted binary with the independent reverse CLI.
+            # Never deliver a native file whose supported geometry was lost.
+            recovered=Path(work_dir)/"recovered.dxf"
+            back=subprocess.run([reader,"-o",str(recovered),str(output)],capture_output=True,check=False,timeout=180)
+            if back.returncode or not recovered.is_file() or recovered.is_symlink() or not 0<recovered.stat().st_size<=25*1024*1024:
+                raise RuntimeError("DWG reverse-conversion integrity check failed")
+            from app.services.dwg_dxf_validation import validate_converted_dxf
+            from app.services.dwg_roundtrip_evidence import compare_roundtrip
+            canonical=Path(work_dir)/"roundtrip-canonical.dxf"
+            repairs=validate_converted_dxf(recovered,canonical)
+            evidence=compare_roundtrip(original,canonical)
+            evidence["zero_handle_normalizations"]=repairs
+            if not evidence["supported_geometry_match"]:
+                raise RuntimeError("DWG round trip changed supported geometry, units or entity/layer inventory")
+            return DwgConvertResult(str(output), str(original), work_dir, evidence)
         except Exception:
             shutil.rmtree(work_dir, ignore_errors=True)
             raise
