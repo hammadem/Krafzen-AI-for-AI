@@ -48,7 +48,7 @@ def _fingerprint(element: dict) -> str:
     return hashlib.sha256(json.dumps(triangles, separators=(",", ":")).encode()).hexdigest()
 
 
-def compare_ifc_mesh_revisions(before: dict, after: dict) -> dict:
+def compare_ifc_mesh_revisions(before: dict, after: dict, automatic_registration: bool=False) -> dict:
     for model in (before, after):
         if model.get("type") != "ifc_true_mesh" or not model.get("elements"):
             raise ValueError("Real IFC tessellation is required")
@@ -64,6 +64,13 @@ def compare_ifc_mesh_revisions(before: dict, after: dict) -> dict:
     for key in blocked:
         a.pop(key, None)
         b.pop(key, None)
+    registration=None
+    if automatic_registration:
+        from app.services.ifc_rigid_registration import register_models,transform_element
+        if before.get("length_unit")!="m" or after.get("length_unit")!="m":
+            raise ValueError("Registration requires source meshes normalized to metres")
+        registration=register_models(a,b)
+        b={guid:transform_element(element,registration) for guid,element in b.items()}
     # Absence from a partial mesh is not proof of an added/removed IFC product.
     partial_a = bool(before.get("partial_model")) or bool(da or ma)
     partial_b = bool(after.get("partial_model")) or bool(db or mb)
@@ -88,14 +95,15 @@ def compare_ifc_mesh_revisions(before: dict, after: dict) -> dict:
         else:
             unchanged += 1
     return {
-        "method": "ifc_guid_mesh_revision_v1",
+        "method": "ifc_guid_rigid_registered_revision_v1" if registration else "ifc_guid_mesh_revision_v1",
+        **({"registration":registration} if registration else {}),
         "candidate_count": len(rows),
         "length_unit": "m",
         "candidates": [],
         "analysis_partial": partial_a or partial_b,
         "candidate_list_truncated": False,
         "hard_clashes_confirmed": 0,
-        "coordinate_alignment": "user_asserted_same_origin_axes_and_scale_not_verified",
+        "coordinate_alignment": "candidate_rigid_guid_registration_not_survey_verified" if registration else "user_asserted_same_origin_axes_and_scale_not_verified",
         "revision": {
             "counts": dict(sorted(Counter(r["change"] for r in rows).items())),
             "unchanged_mesh_and_identity_count": unchanged,
@@ -107,5 +115,5 @@ def compare_ifc_mesh_revisions(before: dict, after: dict) -> dict:
             "changes_truncated": len(rows) > 500,
         },
         "requires_professional_review": True,
-        "limitations": "Comparison of bounded world-space tessellated representations by stable GlobalId. Added/removed refers to observed mesh products, not verified construction. Different mesh triangulation can produce a change without a physical change. Unobserved products in partial geometry remain uncertain. World-axis bounding extents and center shifts are calculated in metres; rotation can change both and they are not intrinsic dimensions or proof of translation. Properties, relationships, nonrepresented products and full IFC semantic equivalence are not compared.",
+        "limitations": ("Automatic registration aligns stable product centroids; it can absorb actual common model movement and exact mesh fingerprints can overreport tiny tessellation changes. Excluded landmark GUIDs remain comparison candidates. No physical control, fitted scale or semantic model equivalence. " if registration else "")+"Comparison of bounded world-space tessellated representations by stable GlobalId. Added/removed refers to observed mesh products, not verified construction. Different mesh triangulation can produce a change without a physical change. Unobserved products in partial geometry remain uncertain. World-axis bounding extents and center shifts are calculated in metres; rotation can change both and they are not intrinsic dimensions or proof of translation. Properties, relationships, nonrepresented products and full IFC semantic equivalence are not compared.",
     }

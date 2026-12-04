@@ -52,3 +52,36 @@ def test_real_ifc_revision_resize_and_unit_normalization(tmp_path):
     assert e["axis_extent_delta_m"]==pytest.approx([1,0,0])
     assert result["revision"]["axis_extent_changed_count"]==1
     assert result["requires_professional_review"] is True
+
+
+def test_native_ifc_rigid_registration_with_real_changed_product(tmp_path):
+    import numpy as np
+    a,b=tmp_path/"base.ifc",tmp_path/"registered.ifc"
+    create_real_solid(a)
+    original=ifcopenshell.open(str(a))
+    wall=original.by_type("IfcWall")[0]
+    points=[(0.,0.,0.),(4.,0.,0.),(0.,4.,0.),(0.,0.,4.),(5.,2.,1.),(2.,5.,3.),(3.,1.,5.),(6.,6.,6.)]
+    for idx,point in enumerate(points):
+        pos=original.create_entity("IfcAxis2Placement3D",Location=original.create_entity("IfcCartesianPoint",Coordinates=point))
+        placement=original.create_entity("IfcLocalPlacement",RelativePlacement=pos)
+        if idx==0:wall.ObjectPlacement=placement
+        else:original.create_entity("IfcWall",GlobalId=ifcopenshell.guid.new(),Name=f"Landmark {idx}",ObjectPlacement=placement,Representation=wall.Representation)
+    original.write(str(a)); revised=ifcopenshell.open(str(a))
+    for idx,item in enumerate(revised.by_type("IfcWall")):
+        placement=item.ObjectPlacement.RelativePlacement
+        x,y,z=placement.Location.Coordinates
+        placement.Location.Coordinates=(-y+15.,x-8.,z+3.+(1. if idx==7 else 0.))
+        placement.RefDirection=revised.create_entity("IfcDirection",DirectionRatios=(0.,1.,0.))
+    revised.write(str(b))
+    result=compare_ifc_mesh_revisions(extract_ifc_mesh(str(a)),extract_ifc_mesh(str(b)),True)
+    assert result["method"]=="ifc_guid_rigid_registered_revision_v1"
+    assert result["registration"]["inlier_count"]==7
+    assert result["registration"]["max_heldout_residual_m"]<1e-8
+    assert result["revision"]["unchanged_mesh_and_identity_count"]==7
+    assert result["revision"]["counts"]=={"tessellation_or_placement_changed":1}
+    assert result["registration"]["physical_reference_verified"] is False
+    from app.services.bim_pdf_service import build_saved_bim_pdf
+    result["source_files"]=[{"file_id":"a","sha256":"a"*64},{"file_id":"b","sha256":"b"*64}]
+    assert build_saved_bim_pdf({"id":"revision","project_id":"project","created_by":"owner","primary_file_id":"a","secondary_file_id":"b","alignment_user_asserted":False,"result":result},"coordination").startswith(b"%PDF-")
+    with pytest.raises(ValueError):
+        compare_ifc_mesh_revisions(extract_ifc_mesh(str(a)),{"type":"ifc_true_mesh","elements":extract_ifc_mesh(str(b))["elements"][:2],"length_unit":"m"},True)
