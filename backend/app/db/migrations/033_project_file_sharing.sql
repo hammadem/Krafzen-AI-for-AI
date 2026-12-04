@@ -116,7 +116,7 @@ BEGIN
  IF NOT public.krafzen_lock_file_share(p_actor,p_share) THEN RETURN; END IF;
  SELECT * INTO a FROM public.krafzen_file_share_access(p_actor,p_share,1,0);
  IF NOT FOUND OR NOT a.can_edit THEN RETURN; END IF;
- IF p_size NOT BETWEEN 1 AND CASE WHEN a.file_type='dxf' THEN 26214400 ELSE 41943040 END
+ IF (p_size < 1 OR p_size > (CASE WHEN a.file_type='dxf' THEN 26214400 ELSE 41943040 END))
  OR p_path <> a.owner_id::text||'/'||a.project_id::text||'/imports/'||a.job_id::text||'/shared_'||p_new_file::text||'.'||a.file_type
  OR p_bucket<>a.bucket OR (p_metadata->>'malware_scan_completed') IS DISTINCT FROM 'true'
  OR char_length(btrim(p_name)) NOT BETWEEN 1 AND 250 THEN RETURN; END IF;
