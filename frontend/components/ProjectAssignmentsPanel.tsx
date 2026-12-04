@@ -1,6 +1,7 @@
 "use client";
 import {useEffect,useState} from "react";
 import {getApiBaseUrl} from "@/lib/api/utils";
+import SharedProjectFilesPanel from "./SharedProjectFilesPanel";
 type Workspace={id:string;name:string;owner_id:string};
 type Member={user_id:string;email?:string;display_name?:string;role:string};
 type Task={id:string;project_id:string;project_title:string;title:string;discipline:string;assignee_id:string;assigned_by:string;status:string;can_update:boolean};
@@ -18,7 +19,7 @@ export default function ProjectAssignmentsPanel({user,projects}:{user:User|null;
  useEffect(()=>{if(!open||!user?.access_token)return;let active=true;setError("");Promise.all([request("/assignments/?limit=50&offset=0"),request("/workspaces/")]).then(([rows,ws])=>{if(active){setTasks(rows);setOffset(0);setWorkspaces(ws.filter((w:Workspace)=>w.owner_id===user.userId));}}).catch(e=>{if(active)setError(e.message);});return()=>{active=false;};},[open,user?.access_token,user?.userId]);
  useEffect(()=>{setMember("");setMembers([]);if(!workspace||!open)return;let active=true;request("/workspaces/"+encodeURIComponent(workspace)+"/members?page=1&page_size=100").then(r=>{if(active)setMembers(r.members.filter((m:Member)=>m.role!=="viewer"));}).catch(e=>{if(active)setError(e.message);});return()=>{active=false;};},[workspace,open,user?.access_token]);
  async function mutate(path:string,method:string,body?:object){setBusy(true);setError("");try{await request(path,method,body);await load(0);return true;}catch(e){setError(e instanceof Error?e.message:"Assignment operation failed");return false;}finally{setBusy(false);}}
- return <section className="rounded-xl border border-white/10 p-4 space-y-3 text-white text-sm">
+ return <><SharedProjectFilesPanel user={user} projects={projects}/><section className="rounded-xl border border-white/10 p-4 space-y-3 text-white text-sm">
    <button type="button" className="underline" onClick={()=>setOpen(v=>!v)}>{open?"Hide project assignments":"Project assignments"}</button>
    {open&&<><p className="text-slate-400">Assign tasks to current contributing members of your workspace. This shares the project title and task only; private drawings, project content and regional storage remain protected.</p>
    {error&&<p role="alert" className="text-red-300">{error}</p>}
@@ -33,5 +34,5 @@ export default function ProjectAssignmentsPanel({user,projects}:{user:User|null;
    {!tasks.length&&<p className="text-slate-400">No accessible assignments.</p>}
    {tasks.map(t=>{const owner=t.assigned_by===user?.userId;const next=owner?(t.status==="submitted"?["completed","in_progress"]:t.status==="completed"?["in_progress"]:[]):(t.status==="assigned"?["in_progress"]:t.status==="in_progress"?["submitted"]:[]);return <div key={t.id} className="border border-white/10 rounded p-3 space-y-2"><p className="font-semibold">{t.title}</p><p>{t.project_title} · {t.discipline} · {t.status.replaceAll("_"," ")}</p><div className="flex gap-3 flex-wrap">{t.can_update&&next.map(status=><button key={status} type="button" disabled={busy} className="underline" onClick={()=>void mutate("/assignments/"+t.id,"PATCH",{expected_status:t.status,status})}>{status.replaceAll("_"," ")}</button>)}{owner&&<button type="button" disabled={busy} className="underline text-red-300" onClick={()=>{if(window.confirm("Revoke this assignment?"))void mutate("/assignments/"+t.id,"DELETE");}}>Revoke</button>}</div></div>;})}
    <div className="flex gap-3"><button disabled={!offset||busy} onClick={()=>void load(Math.max(0,offset-50)).catch(e=>setError(e.message))}>Previous</button><button disabled={tasks.length<50||busy} onClick={()=>void load(offset+50).catch(e=>setError(e.message))}>Next</button></div></>}
- </section>;
+ </section></>;
 }

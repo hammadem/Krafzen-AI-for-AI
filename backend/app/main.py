@@ -42,6 +42,7 @@ from app.routes import (
     user_routes,
     workspace_routes,
     assignment_routes,
+    file_share_routes,
 )
 from app.middlewares.paid_access import require_paid_subscription
 from app.services.worker_service import _poll_export_jobs
@@ -248,6 +249,7 @@ app.include_router(transcriber.router, prefix="/api/v1", tags=["Transcriber"], d
 app.include_router(dashboard_routes.router, prefix="/api/v1", tags=["Dashboard"], dependencies=paid_access)
 app.include_router(workspace_routes.router, prefix="/api/v1", tags=["Workspaces"], dependencies=paid_access)
 app.include_router(assignment_routes.router, prefix="/api/v1", tags=["Project assignments"], dependencies=paid_access)
+app.include_router(file_share_routes.router,prefix="/api/v1",dependencies=paid_access)
 app.include_router(activity_routes.router, prefix="/api/v1", tags=["Activity"], dependencies=paid_access)
 app.include_router(notification_routes.router, prefix="/api/v1", tags=["Notifications"], dependencies=paid_access)
 app.include_router(personal_asset_routes.router, prefix="/api/v1", dependencies=paid_access)

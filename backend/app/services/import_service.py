@@ -199,7 +199,7 @@ async def import_dxf_for_job(
                 "mime_type": "application/dxf",
                 "size_bytes": len(data),
                 "name": original,
-                **({"import_metadata": conversion_metadata} if conversion_metadata else {}),
+                "import_metadata": {**(conversion_metadata or {}), "malware_scan_completed": True, "stored_dxf_sha256": hashlib.sha256(data).hexdigest(), "format": "dxf"},
             },
             user,
         )

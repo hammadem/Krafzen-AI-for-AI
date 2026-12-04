@@ -17,6 +17,7 @@ import requests
 from PIL import Image
 from playwright.sync_api import sync_playwright, expect
 from verify_customer_acceptance import configure
+from qa_workflow_capture import capture_qa_screen
 from verify_browser_acceptance import ROOT, API, WEB, wait_http
 
 
@@ -282,6 +283,7 @@ def main():
                     expect(page.get_by_role("heading",name="Your Projects",exact=True)).to_be_visible(timeout=60000)
                     expect(page.get_by_role("button",name="Close menu",exact=True)).to_have_count(0)
                     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
+                    capture_qa_screen(page,os.environ.get("QA_WORKFLOW_SCREENSHOTS"),"mobile-projects")
                     note("Mobile navigation drawer closes and projects fit narrow viewport")
                     assert not errors, "Uncaught browser exceptions: " + str(errors[:3])
                     note("No uncaught browser JavaScript exceptions during tested journeys")
