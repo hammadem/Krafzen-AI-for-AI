@@ -224,7 +224,10 @@ def relationship_query(model,req):
 
 def query_file(path, req):
     import ifcopenshell
-    model = ifcopenshell.open(path)
+    return query_model(ifcopenshell.open(path), req)
+
+def query_model(model, req):
+    """Same deterministic runtime for file and in-memory evaluation."""
     mode = req["mode"]
     entity_class = req.get("entity_class","IfcElement")
     if entity_class not in CLASSES or mode not in ({"count","elements","properties","missing_property","quantity","storeys","room_dimensions"} | GRAPH_MODES):
@@ -269,7 +272,13 @@ def query_file(path, req):
                 rows.append({"set":str(pset.Name or "")[:120],"name":str(prop.Name or "")[:120],"value":primitive(prop.NominalValue),"step_id":prop.id()})
             if truncated: break
         return {**result,"status":"answered","element":brief(e),"properties":rows,"truncated":truncated}
-    elements = model.by_type(entity_class)
+    try:
+        elements = model.by_type(entity_class)
+    except RuntimeError:
+        # IFC2X3 does not declare some IFC4 occurrence classes. Never
+        # equate an unsupported schema class with a zero count.
+        return {**result,"status":"unsupported_schema_class","match_count":None,
+                "reason":"Requested occurrence class is unavailable in this IFC schema; legacy type mapping requires explicit interpretation."}
     if len(elements)>MAX_SCAN:
         raise ValueError("Model class exceeds query budget")
     if storey_guid or storey_name is not None:
