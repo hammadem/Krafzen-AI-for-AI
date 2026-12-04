@@ -2,10 +2,10 @@ name: Isolated customer acceptance checkpoints
 
 on:
   pull_request:
-    branches: ["fix/**"]
+    branches: ["fix/**", "release/**"]
     paths: ["backend/**", "frontend/**", "supabase/**", ".github/workflows/customer-acceptance.yml"]
   push:
-    branches: ["fix/integration-p0-20261117"]
+    branches: ["fix/integration-p0-20261117", "release/aec-platform-integration"]
     paths: ["backend/**", "frontend/**", "supabase/**", ".github/workflows/customer-acceptance.yml"]
   workflow_dispatch:
 
@@ -86,6 +86,7 @@ jobs:
         env:
           LOCAL_SUPABASE_STATUS_FILE: ${{ runner.temp }}/local-supabase.env
           BROWSER_ACCEPTANCE_RESULT: ${{ runner.temp }}/browser-acceptance.json
+          QA_WORKFLOW_SCREENSHOTS: ${{ runner.temp }}/customer-screenshots
           PYTHONPATH: .
         run: python scripts/verify_browser_acceptance.py
       - name: Read-only staging smoke
@@ -111,6 +112,13 @@ jobs:
             ${{ runner.temp }}/customer-acceptance.json
             ${{ runner.temp }}/browser-acceptance.json
           if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: customer-workflow-screenshots
+          path: ${{ runner.temp }}/customer-screenshots/*.png
+          if-no-files-found: warn
+          retention-days: 14
       - name: Stop disposable stack
         if: always()
         env:

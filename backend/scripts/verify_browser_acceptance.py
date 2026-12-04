@@ -20,6 +20,7 @@ import requests
 from playwright.sync_api import sync_playwright, expect
 
 from verify_customer_acceptance import configure
+from qa_workflow_capture import capture_qa_screen
 
 ROOT = Path(__file__).resolve().parents[2]
 API = "http://127.0.0.1:8000"
@@ -50,9 +51,13 @@ def main():
         "GEMINI_API_KEY", "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET"}}
     output = Path(os.environ["BROWSER_ACCEPTANCE_RESULT"])
     evidence = []
+    screenshots=[]
+    def capture(page,name):
+        item=capture_qa_screen(page,os.environ.get("QA_WORKFLOW_SCREENSHOTS"),name)
+        if item:screenshots.append(item)
     def note(step,status="PASS"):
         evidence.append({"step": step, "status": status})
-        output.write_text(json.dumps({"scope": "isolated real Chromium frontend acceptance; local QA entitlement", "checks": evidence}, indent=2))
+        output.write_text(json.dumps({"scope": "isolated real Chromium frontend acceptance; local QA entitlement", "checks": evidence, "screenshots":screenshots}, indent=2))
         print("BROWSER "+status+": " + step, flush=True)
     def account(paid=False):
         email = "browser-acceptance-" + secrets.token_hex(12) + "@example.com"
@@ -158,6 +163,7 @@ def main():
                     expect(page.get_by_role("heading",name="Your Projects")).to_be_visible(timeout=60000)
                     for name in names:
                         expect(page.get_by_text(name,exact=True)).to_be_visible()
+                    capture(page,"01-projects")
                     note("Actual authenticated frontend displays three persisted projects")
                     page.goto(WEB+"/workspace/templates")
                     expect(page.get_by_role("heading",name="Create room template",exact=True)).to_be_visible(timeout=60000)
@@ -184,6 +190,7 @@ def main():
                     assert raw.status_code==200
                     doc=ezdxf.read(io.StringIO(raw.content.decode("utf-8")))
                     assert doc.header["$INSUNITS"]==6 and len(doc.modelspace().query("DIMENSION"))>=2
+                    capture(page,"02-native-cad")
                     note("Browser creates real dimensioned DXF and downloads verified private bytes")
                     saved_files=requests.get(API+"/api/v1/files/",headers=headers,params={"job_id":jid},timeout=20)
                     assert saved_files.status_code==200
@@ -199,6 +206,7 @@ def main():
                     expect(page.get_by_role("heading",name="USA Data Residency",exact=True)).to_be_visible()
                     expect(page.get_by_role("heading",name="Storage CDN and downloads",exact=True)).to_be_visible()
                     expect(page.get_by_text("End-to-end USA data residency is not certified.",exact=False)).to_be_visible()
+                    capture(page,"03-residency")
                     note("Residency UI reads actual backend evidence and never certifies incomplete paths")
                     page.goto(WEB+"/workspace/compliance",wait_until="domcontentloaded")
                     page.get_by_label("Compliance project",exact=True).select_option(pid)
@@ -233,6 +241,7 @@ def main():
                     page.reload(wait_until="domcontentloaded")
                     page.get_by_label("Compliance project",exact=True).select_option(pid)
                     expect(page.get_by_text("Recorded: reviewed · Browser QA reviewer",exact=True)).to_be_visible()
+                    capture(page,"04-compliance")
                     note("Browser creates multidiscipline assessment, records review, downloads real PDF and reloads evidence")
                     page.goto(WEB+"/workspace/reviews",wait_until="domcontentloaded")
                     page.get_by_label("Review project",exact=True).select_option(pid)
@@ -249,6 +258,7 @@ def main():
                     png=io.BytesIO();symbol.save(png,format="PNG")
                     page.get_by_label("Symbol crop",exact=True).set_input_files({"name":"circle.png","mimeType":"image/png","buffer":png.getvalue()})
                     expect(page.get_by_text("Experimental suggestion: pipe circle.",exact=False)).to_be_visible()
+                    capture(page,"05-reviews")
                     note("Reviews frontend calls real source diagnostic and executes local trained symbol inference")
                     page.goto(WEB+"/workspace/imports",wait_until="domcontentloaded")
                     page.get_by_label("Project for import",exact=True).select_option(pid)
@@ -299,6 +309,7 @@ def main():
                         slider.press("Home")
                         slider.press("ArrowRight")
                         expect(slider).to_have_value("1")
+                        capture(page,"06-ifc-viewer")
                         note("Browser imports real IFC, loads native triangle mesh and adjusts section cut")
                     else:
                         note("Browser OCR/IFC imports: scanner not available","BLOCKED")
@@ -338,6 +349,7 @@ def main():
                     page.reload(wait_until="domcontentloaded")
                     page.get_by_label("Inspection project",exact=True).select_option(pid)
                     expect(observation).to_be_visible()
+                    capture(page,"07-field")
                     note("Browser saves field observation, downloads parsed PDF and reloads persisted record")
                     if scanner:
                         ids=[]
@@ -363,6 +375,7 @@ def main():
                         with page.expect_download() as download:
                             page.get_by_role("button",name="Export verified-source PDF",exact=True).click()
                         assert len(PdfReader(str(download.value.path())).pages)>=1
+                        capture(page,"08-as-built")
                         note("Browser compares real imported DXF versions, persists expected geometry difference and downloads PDF")
                         page.goto(WEB+"/workspace/exports",wait_until="domcontentloaded")
                         page.get_by_label("Export source project",exact=True).select_option(pid)
@@ -415,6 +428,7 @@ def main():
                             worker.terminate()
                             worker.wait(timeout=15)
                             processes.remove(worker)
+                        capture(page,"09-exports")
                         note("Browser queues export; isolated standalone worker completes real DXF artifact, signed download parses and browser requests artifact")
                     else:
                         note("Browser as-built/imported export: native scanner unavailable","BLOCKED")
@@ -454,11 +468,13 @@ def main():
                     label=unread.get_attribute("aria-label")
                     unread.click()
                     expect(page.get_by_role("button",name=label.replace(", unread, mark as read",", read, mark as unread"),exact=True).first).to_be_visible()
+                    capture(page,"10-notifications")
                     note("Browser notification inbox performs real read transition")
                     page.goto(WEB+"/workspace/activity",wait_until="domcontentloaded")
                     expect(page.locator("main").get_by_role("heading",name="Activity",exact=True)).to_be_visible()
                     page.get_by_label("Filter by project",exact=True).select_option(pid)
                     expect(page.get_by_role("region",name="Activity timeline",exact=True)).to_be_visible()
+                    capture(page,"11-activity")
                     note("Browser filters real persisted activity by project")
                     page.goto(WEB+"/workspace/projects")
                     page.get_by_role("button",name="Archive "+names[0],exact=True).click()
@@ -467,6 +483,7 @@ def main():
                     page.goto(WEB+"/workspace/archive")
                     page.get_by_role("button",name="Restore "+names[0],exact=True).click()
                     expect(page.get_by_role("button",name="Restore "+names[0],exact=True)).to_have_count(0)
+                    capture(page,"12-archive")
                     note("Browser archive and restore workflow")
                     # Old projects must remain discoverable beyond the first 20 rows.
                     for index in range(21):
@@ -489,6 +506,7 @@ def main():
                         expect(page.get_by_text(name,exact=True)).to_be_visible(timeout=60000)
                     response=requests.get(API+"/api/v1/files/",headers=headers,params={"job_id":projects[0][1]},timeout=20)
                     assert response.status_code==200 and any(x.get("name")=="Browser measured room.dxf" for x in response.json())
+                    capture(page,"13-reopen")
                     note("Close browser, new login, all three projects and generated file persist")
                     page.goto(WEB+"/workspace",wait_until="domcontentloaded")
                     page.get_by_role("button",name="New design",exact=True).click()
@@ -544,6 +562,7 @@ def main():
                     revision=generation.value.json()
                     assert generation.value.status==200 and revision["generation_mode"]=="native_measured"
                     expect(page.locator(".workspace-canvas-footer")).to_contain_text("12.18 m² clear",timeout=60000)
+                    capture(page,"14-main-cad")
                     note("Original chat generates measured native geometry, toggles actual layers, downloads exact source DXF, and saves a revised room")
 
 

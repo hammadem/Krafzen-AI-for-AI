@@ -2,10 +2,10 @@ name: Production frontend AI and account journeys
 
 on:
   pull_request:
-    branches: ["fix/**"]
+    branches: ["fix/**", "release/**"]
     paths: ["backend/**", "frontend/**", "supabase/**", ".github/workflows/frontend-ai-journeys.yml"]
   push:
-    branches: ["fix/integration-p0-20261117"]
+    branches: ["fix/integration-p0-20261117", "release/aec-platform-integration"]
     paths: ["backend/**", "frontend/**", "supabase/**", ".github/workflows/frontend-ai-journeys.yml"]
   workflow_dispatch:
 
@@ -52,6 +52,7 @@ jobs:
         env:
           LOCAL_SUPABASE_STATUS_FILE: ${{ runner.temp }}/local-supabase.env
           FRONTEND_AI_JOURNEYS_RESULT: ${{ runner.temp }}/frontend-ai-journeys.json
+          QA_WORKFLOW_SCREENSHOTS: ${{ runner.temp }}/journey-screenshots
           PYTHONPATH: .
         run: python scripts/verify_frontend_ai_journeys.py
       - uses: actions/upload-artifact@v4
@@ -60,6 +61,13 @@ jobs:
           name: frontend-ai-journey-evidence
           path: ${{ runner.temp }}/frontend-ai-journeys.json
           if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mobile-workflow-screenshots
+          path: ${{ runner.temp }}/journey-screenshots/*.png
+          if-no-files-found: warn
+          retention-days: 14
       - name: Stop disposable stack
         if: always()
         env:
