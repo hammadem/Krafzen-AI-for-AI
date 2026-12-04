@@ -23,6 +23,11 @@ def main():
             cur.execute(migration.with_name("031_asbuilt_review_comments.sql").read_text())
             cur.execute(migration.with_name("032_multidisciplinary_roles.sql").read_text())
             cur.execute(migration.with_name("033_project_file_sharing.sql").read_text())
+            cur.execute(migration.with_name("035_notification_email_outbox.sql").read_text())
+            for role_name in ("anon","authenticated"):
+                for table in ("notification_email_preferences","notification_email_outbox"):
+                    cur.execute("SELECT has_table_privilege(%s,%s,'SELECT,INSERT,UPDATE,DELETE')",(role_name,"public."+table))
+                    assert not cur.fetchone()[0]
             for role_name in ("anon","authenticated"):
                 for table in ("project_file_shares","project_file_share_comments","project_file_share_revisions"):
                     cur.execute("SELECT has_table_privilege(%s,%s,'SELECT,INSERT,UPDATE,DELETE')",(role_name,"public."+table))
