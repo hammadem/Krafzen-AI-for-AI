@@ -7,6 +7,12 @@ from enum import Enum
 
 
 class Role(str, Enum):
+    OWNER = "owner"
+    PROJECT_MANAGER = "project_manager"
+    ARCHITECT = "architect"
+    ENGINEER = "engineer"
+    BIM_COORDINATOR = "bim_coordinator"
+    REVIEWER = "reviewer"
     ADMIN = "admin"
     MEMBER = "member"
     VIEWER = "viewer"
@@ -61,6 +67,16 @@ ROLE_PERMISSIONS: dict[str, set[EnterprisePermission]] = {
 }
 
 
+# Specialist roles receive scoped report access, not implicit residency or branding management.
+for _role in ("project_manager","architect","engineer","bim_coordinator","reviewer"):
+    ROLE_PERMISSIONS[_role] = {
+        EnterprisePermission.RESIDENCY_READ,
+        EnterprisePermission.BRANDING_READ,
+        EnterprisePermission.REPORT_ACCESS,
+    }
+for _role in ("project_manager","architect","engineer","bim_coordinator"):
+    ROLE_PERMISSIONS[_role].add(EnterprisePermission.REPORT_GENERATE)
+
 def get_role_payload(role: str) -> dict:
     """Frontend-ready role payload with permission capabilities."""
     try:
@@ -72,9 +88,9 @@ def get_role_payload(role: str) -> dict:
 
     return {
         "role": role_enum.value,
-        "is_admin": role_enum == Role.ADMIN,
-        "can_write": role_enum in (Role.ADMIN, Role.MEMBER),
-        "can_delete": role_enum == Role.ADMIN,
-        "can_publish": role_enum == Role.ADMIN,
+        "is_admin": role_enum in (Role.OWNER,Role.ADMIN),
+        "can_write": role_enum in (Role.OWNER, Role.ADMIN, Role.MEMBER, Role.PROJECT_MANAGER, Role.ARCHITECT, Role.ENGINEER, Role.BIM_COORDINATOR),
+        "can_delete": role_enum in (Role.OWNER,Role.ADMIN),
+        "can_publish": role_enum in (Role.OWNER,Role.ADMIN),
         "permissions": perms,
     }

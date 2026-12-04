@@ -1,158 +1,29 @@
 "use client";
-import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { LayoutTemplate, SearchIcon } from "lucide-react";
-import { useState, useMemo } from "react";
-import Image from "next/image";
-import { getTemplates } from "@/lib/api/api";
-import { useApiResource } from "@/hooks/useApiResource";
-import ErrorState from "@/components/feedback/ErrorState";
-import EmptyResultState from "@/components/feedback/EmptyResultState";
+import {useEffect,useState} from "react";
+import Link from "next/link";
+import {useAuth} from "@/context/AuthContext";
+import {assetRequest,RoomTemplate,TemplateBody,Opening} from "@/lib/api/personalAssets";
 
-// Wired to GET /api/v1/templates (Yehor — endpoint pending).
-// Response shape: [{ id, name, category, preview_url, description }]
-// Until the endpoint ships this resolves to an empty list / error state gracefully.
-
-interface Template {
-    id: string;
-    name: string;
-    category: string;
-    preview_url: string | null;
-    description: string;
-}
-
-export default function Templates() {
-    const [search, setSearch] = useState("");
-    const [category, setCategory] = useState("all");
-
-    const {
-        data: templates,
-        isLoading,
-        isError,
-        error,
-        refetch,
-    } = useApiResource<Template[]>({
-        fetcher: (user) => getTemplates(user),
-        select: (raw) => {
-            if (Array.isArray(raw)) return raw as unknown as Template[];
-            if (raw && typeof raw === "object" && "templates" in raw) {
-                const list = (raw as { templates?: Template[] }).templates;
-                return Array.isArray(list) ? list : [];
-            }
-            return [];
-        },
-        fallback: [],
-    });
-
-    // Client-side search + category filtering over the fetched list.
-    const visible = useMemo(() => {
-        const q = search.trim().toLowerCase();
-        return templates.filter((t) => {
-            const matchesCategory = category === "all" || t.category === category;
-            const matchesSearch =
-                !q ||
-                t.name?.toLowerCase().includes(q) ||
-                t.description?.toLowerCase().includes(q);
-            return matchesCategory && matchesSearch;
-        });
-    }, [templates, search, category]);
-
-    return (
-        <div className="flex-1 overflow-y-auto custom-scrollbar bg-[#06080d] text-white pb-20">
-        <div className="text-white flex p-4 flex-col items-center justify-start gap-6 w-full bg-[#06080d] overflow-y-auto custom-scrollbar2">
-            <div className="w-full max-w-4xl px-4 gap-4 flex flex-col">
-
-                <h1 className="text-white font-semibold text-2xl sm:text-[4vh]">Templates</h1>
-                <p className="text-[#8F8F8F]">Browse and start your project with a pre-designed template.</p>
-
-                {/* Search + Category Filter */}
-                <span className="flex sm:flex-row flex-col gap-4 text-[#8F8F8F]">
-                    <span className="flex items-center gap-2 bg-[#0F0F0F] border border-[#8F8F8F] rounded-[10px] w-full transition">
-                        <SearchIcon className="w-5 h-5 text-[#9A9A9A] ml-3" />
-                        <Input
-                            type="text"
-                            value={search}
-                            onChange={(e) => setSearch(e.target.value)}
-                            placeholder="Search templates..."
-                            className="bg-transparent border-none focus-visible:ring-0 text-sm"
-                        />
-                    </span>
-
-                    <Select value={category} onValueChange={setCategory}>
-                        <SelectTrigger className="w-[180px] border-[#8F8F8F] bg-[#0F0F0F]">
-                            <SelectValue placeholder="All Categories" />
-                        </SelectTrigger>
-                        <SelectContent>
-                            <SelectGroup>
-                                <SelectItem value="all">All Categories</SelectItem>
-                                <SelectItem value="residential">Residential</SelectItem>
-                                <SelectItem value="commercial">Commercial</SelectItem>
-                                <SelectItem value="industrial">Industrial</SelectItem>
-                                <SelectItem value="infrastructure">Infrastructure</SelectItem>
-                            </SelectGroup>
-                        </SelectContent>
-                    </Select>
-                </span>
-
-                {/* Loading skeleton */}
-                {isLoading && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
-                        {[1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
-                            <div key={i} className="skeleton h-40 w-full rounded-[10px]" />
-                        ))}
-                    </div>
-                )}
-
-                {/* Error state */}
-                {isError && !isLoading && (
-                    <ErrorState error={error} title="Couldn't load templates" onRetry={refetch} />
-                )}
-
-                {/* Templates grid */}
-                {!isLoading && !isError && visible.length > 0 && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
-                        {visible.map((t) => (
-                            <div
-                                key={t.id}
-                                className="group bg-[#0F0F0F] border border-white/10 rounded-[10px] overflow-hidden hover:border-[#54e3b5]/50 transition-all cursor-pointer"
-                            >
-                                <div className="h-28 bg-white/5 flex items-center justify-center relative">
-                                    {t.preview_url ? (
-                                        <Image
-                                            src={t.preview_url}
-                                            alt={t.name}
-                                            fill
-                                            sizes="(max-width: 768px) 50vw, 25vw"
-                                            className="object-cover"
-                                        />
-                                    ) : (
-                                        <LayoutTemplate className="w-8 h-8 text-[#54e3b5]/40" />
-                                    )}
-                                </div>
-                                <div className="p-3 flex flex-col gap-1">
-                                    <h3 className="text-white text-sm font-medium line-clamp-1">{t.name}</h3>
-                                    <p className="text-[#8F8F8F] text-xs capitalize">{t.category}</p>
-                                </div>
-                            </div>
-                        ))}
-                    </div>
-                )}
-
-                {/* Empty state */}
-                {!isLoading && !isError && visible.length === 0 && (
-                    <EmptyResultState
-                        icon={LayoutTemplate}
-                        title={templates.length === 0 ? "No templates yet" : "No matches"}
-                        message={
-                            templates.length === 0
-                                ? "Pre-designed CAD templates will appear here soon."
-                                : "Try a different search or category."
-                        }
-                    />
-                )}
-
-            </div>
-        </div>
-        </div>
-    );
+const blank=():TemplateBody=>({name:"",category:"residential",spec:{room_name:"",exterior_width_m:0,exterior_length_m:0,wall_thickness_m:0,openings:[]}});
+export default function Templates(){
+ const {user}=useAuth();const token=user?.access_token;
+ const [rows,setRows]=useState<RoomTemplate[]>([]),[draft,setDraft]=useState<TemplateBody>(blank),[editing,setEditing]=useState<string|null>(null),[offset,setOffset]=useState(0),[more,setMore]=useState(false),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[error,setError]=useState(""),[notice,setNotice]=useState(""),[revision,setRevision]=useState(0);
+ useEffect(()=>{if(!token)return;let active=true;setLoading(true);setError("");assetRequest(token,"templates?offset="+offset).then(r=>r.json()).then(data=>{if(active){setRows(data.templates);setMore(data.has_more);}}).catch(e=>{if(active){setRows([]);setError(e.message);}}).finally(()=>{if(active)setLoading(false);});return()=>{active=false;};},[token,offset,revision]);
+ const reset=()=>{setDraft(blank());setEditing(null);};
+ const save=async(e:React.FormEvent)=>{e.preventDefault();if(!token||busy)return;setBusy(true);setNotice("");setError("");try{await assetRequest(token,editing?"templates/"+editing:"templates",editing?"PUT":"POST",draft);reset();setOffset(0);setRevision(x=>x+1);setNotice("Template saved.");}catch(e){setError(e instanceof Error?e.message:"Save failed");}finally{setBusy(false);}};
+ const remove=async(id:string)=>{if(!token||busy||!window.confirm("Delete this private template?"))return;setBusy(true);setError("");try{await assetRequest(token,"templates/"+id,"DELETE");if(editing===id)reset();setOffset(0);setRevision(x=>x+1);setNotice("Template deleted.");}catch(e){setError(e instanceof Error?e.message:"Delete failed");}finally{setBusy(false);}};
+ function opening(kind:"door"|"window",change:Partial<Opening>|null){setDraft(d=>{const previous=d.spec.openings.find(x=>x.kind===kind);return {...d,spec:{...d.spec,openings:[...d.spec.openings.filter(x=>x.kind!==kind),...(change?[{kind,side:"south",offset_m:0,clear_width_m:0,...previous,...change} as Opening]:[])]}};});}
+ const field="block w-full p-2 rounded bg-zinc-900 border border-white/20";
+ return <main className="max-w-5xl mx-auto p-4 sm:p-8 text-white space-y-6"><h1 className="text-2xl font-semibold">Templates</h1><p>Save private, reusable measured rectangular-room specifications. Templates contain dimensions in metres, not approved construction drawings.</p>
+ <form onSubmit={save} className="border border-white/10 rounded-xl p-4 space-y-3"><h2>{editing?"Edit room template":"Create room template"}</h2>
+ <div className="grid sm:grid-cols-2 gap-3"><label>Template name<input required maxLength={80} className={field} value={draft.name} onChange={e=>setDraft({...draft,name:e.target.value})}/></label>
+ <label>Category<select className={field} value={draft.category} onChange={e=>setDraft({...draft,category:e.target.value as TemplateBody["category"]})}>{["residential","commercial","industrial","other"].map(c=><option key={c}>{c}</option>)}</select></label>
+ <label>Room name<input required maxLength={80} className={field} value={draft.spec.room_name} onChange={e=>setDraft({...draft,spec:{...draft.spec,room_name:e.target.value}})}/></label>
+ {([["Exterior width (m)","exterior_width_m"],["Exterior length (m)","exterior_length_m"],["Wall thickness (m)","wall_thickness_m"]] as const).map(([label,key])=><label key={key}>{label}<input required type="number" min={key==="wall_thickness_m"?0.05:1} step="any" className={field} value={draft.spec[key]||""} onChange={e=>setDraft({...draft,spec:{...draft.spec,[key]:Number(e.target.value)}})}/></label>)}</div>
+ {(["door","window"] as const).map(kind=>{const item=draft.spec.openings.find(x=>x.kind===kind);return <fieldset key={kind} className="border border-white/10 p-3"><label><input type="checkbox" checked={!!item} onChange={e=>opening(kind,e.target.checked?{}:null)}/> Include {kind}</label>{item&&<div className="grid sm:grid-cols-3 gap-2"><label>{kind} wall<select className={field} value={item.side} onChange={e=>opening(kind,{side:e.target.value as Opening["side"]})}>{["north","south","east","west"].map(side=><option key={side}>{side}</option>)}</select></label><label>{kind} offset (m)<input required type="number" min=".01" step="any" className={field} value={item.offset_m||""} onChange={e=>opening(kind,{offset_m:Number(e.target.value)})}/></label><label>{kind} clear width (m)<input required type="number" min=".3" step="any" className={field} value={item.clear_width_m||""} onChange={e=>opening(kind,{clear_width_m:Number(e.target.value)})}/></label></div>}</fieldset>;})}
+ <button disabled={busy||!token} type="submit" className="bg-emerald-300 text-black rounded px-4 py-2 disabled:opacity-40">{busy?"Saving…":"Save template"}</button>{editing&&<button type="button" className="ml-3 underline" onClick={reset}>Cancel edit</button>}</form>
+ {error&&<p role="alert" className="text-red-300">{error}</p>}{notice&&<p role="status">{notice}</p>}
+ <h2>My saved templates</h2>{loading?<p role="status">Loading…</p>:rows.length===0?<p>No saved templates.</p>:rows.map(t=><article key={t.id} className="rounded border border-white/10 p-4 space-y-2"><h3 className="font-semibold">{t.name}</h3><p>{t.category} · {t.spec.exterior_width_m} × {t.spec.exterior_length_m} m</p><div className="flex flex-wrap gap-4"><Link className="underline text-emerald-300" href={"/workspace/cad?template="+encodeURIComponent(t.id)}>Use in CAD Room</Link><button disabled={busy} className="underline" onClick={()=>{setEditing(t.id);setDraft({name:t.name,category:t.category,spec:t.spec});}}>Edit {t.name}</button><button disabled={busy} className="underline text-red-300" onClick={()=>void remove(t.id)}>Delete {t.name}</button></div></article>)}
+ <div className="flex gap-4"><button className="underline disabled:opacity-40" disabled={offset===0||loading} onClick={()=>setOffset(o=>Math.max(0,o-50))}>Previous templates</button><button className="underline disabled:opacity-40" disabled={!more||loading} onClick={()=>setOffset(o=>o+50)}>Next templates</button></div>
+ </main>;
 }

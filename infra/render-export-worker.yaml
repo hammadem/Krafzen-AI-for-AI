@@ -1,0 +1,34 @@
+# Only a new dedicated worker. No existing API/frontend changes.
+# Review the plan and supply credentials for a separately approved staging DB.
+services:
+  - type: worker
+    name: krafzen-integration-export-worker
+    runtime: python
+    region: virginia
+    plan: 1c-2g
+    autoDeployTrigger: off
+    buildCommand: bash backend/render_build_native.sh
+    startCommand: cd backend && export PATH="$PWD/bin/bin:$PWD/bin/libredwg/bin:$PATH" && exec python -m app.export_worker
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.11.11"
+      - key: KRAFZEN_DEDICATED_EXPORT_WORKER
+        value: "1"
+      - key: KRAFZEN_EXPORT_WORKER_ENABLED
+        value: "0"
+      - key: KRAFZEN_EXPORT_WORKER_CONCURRENCY
+        value: "1"
+      - key: CURRENT_REGION_CODE
+        value: global
+      - key: WORKER_POOL_NAME
+        value: render-default-nodes
+      - key: DWG_BUILD_LIBREDWG
+        value: "true"
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_PROJECT_ID
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: KRAFZEN_WORKER_EXPECTED_SUPABASE_URL
+        sync: false

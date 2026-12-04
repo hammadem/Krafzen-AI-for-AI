@@ -1,0 +1,70 @@
+{
+  "train_rows": 10036,
+  "test_rows": 8140,
+  "train_buildings": 240,
+  "test_buildings": 82,
+  "accuracy": 0.7314496314496315,
+  "labels": [
+    "BATHROOM",
+    "BEDROOM",
+    "COLUMN",
+    "DOOR",
+    "KITCHEN",
+    "LIVING_ROOM",
+    "WALL",
+    "WINDOW"
+  ],
+  "source_archive_sha256": "382e528fae3220b7747f4e6bc7d79261fee1b5d4d7902f18c548c0e6f22ef80a",
+  "source_url": "https://zenodo.org/records/7788422",
+  "license": "CC BY 4.0",
+  "attribution": "Standfest et al., Archilyse AG, Swiss Dwellings v3.0.0 (2022), DOI 10.5281/zenodo.7788422, CC BY 4.0.",
+  "scope": "Real public vector polygon feature classification. Not symbol detection, pixel segmentation, building-code or drawing approval. No raw layout or location released.",
+  "workflow_run": "https://github.com/hammadem/Krafzen-AI-for-AI/actions/runs/46443590394",
+  "artifact": "https://github.com/hammadem/Krafzen-AI-for-AI/actions/runs/46443590394/artifacts/15390379292",
+  "artifact_retention_days": 7,
+  "production_approved": false,
+  "source_revision": "2bc426d26bfb19092325724270b706b862261fd1",
+  "development_rows": 1905,
+  "selected_candidate": "baseline_rf",
+  "development_macro_f1": {
+    "baseline_rf": 0.7634282876657259,
+    "deeper_rf": 0.7575229806975843,
+    "extra_trees": 0.7503724651179361
+  },
+  "holdout_macro_f1": 0.7267373558450386,
+  "independent_evaluation": {
+    "correct": 63,
+    "total": 69,
+    "baseline_correct": 63,
+    "macro_f1": 0.47095238095238096,
+    "scope": "One different public IFC reference model; deduplicated projected convex hulls of mesh vertices, not the same representation as Swiss Dwellings. Wall-heavy transfer stress test, not independent building approval.",
+    "source_url": "https://github.com/magnetar-io/revit-test-datasets/tree/fd755e18cec40ed016d06b082f420d796571fef1",
+    "license": "MIT — Copyright (c) 2021 magnetar-io",
+    "source_sha256": [
+      "bfdf36ffb0bb768f3409d818403990e64d4c262c6780603be87f8077387ad86d"
+    ],
+    "class_results": [
+      {
+        "label": "wall",
+        "correct": 59,
+        "total": 60
+      },
+      {
+        "label": "column",
+        "correct": 2,
+        "total": 5
+      },
+      {
+        "label": "door",
+        "correct": 2,
+        "total": 3
+      },
+      {
+        "label": "window",
+        "correct": 0,
+        "total": 1
+      }
+    ],
+    "limitation": "60 of 69 samples are walls. One window was misclassified; a column was labeled kitchen. Macro F1 includes the erroneous predicted kitchen class."
+  }
+}

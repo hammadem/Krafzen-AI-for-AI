@@ -48,12 +48,26 @@ export async function sendChatMessage(
         headers['Authorization'] = `Bearer ${token}`;
     }
 
-    const body: Record<string, unknown> = { message, history };
-    if (sessionId) body.session_id = sessionId;
-    if (jurisdiction === "US_IRC_BASELINE") body.jurisdiction = "US_IRC_BASELINE";
-    if (previousImageUrl) body.previous_image_url = previousImageUrl;
+    const reference = /^\/reference(?:\s|$)/i.test(message.trim());
+    const naturalSource=/^how many (?:walls|slabs|doors|windows|rooms|spaces|columns|beams|stairs|roofs|elements|mep elements|pipes|ducts|cable carriers|terminals|fittings)\b/i.test(message.trim())
+        || /^(?:list|show) (?:all |the )?(?:walls|slabs|doors|windows|rooms|spaces|columns|beams|stairs|roofs|elements|mep elements|pipes|ducts|cable carriers|terminals|fittings) (?:(?:in|from) (?:this model|the model|the IFC model|")|(?:on|in) (?:storey|floor) ")/i.test(message.trim())
+        || /^(?:list|show) (?:all |the )?(?:storeys|floors)(?:$|[.?!]| (?:in|from) (?:this model|the model|the IFC model|"))/i.test(message.trim())
+        || /^(?:which|list) (?:walls|slabs|doors|windows|rooms|spaces|columns|beams|stairs|roofs|elements|mep elements|pipes|ducts|cable carriers|terminals|fittings) (?:are missing|missing) property "/i.test(message.trim())
+        || /^(?:inspect|show dimensions (?:in|of)|extract dimensions (?:from|of)) (?:this drawing|the drawing|")/i.test(message.trim())
+        || /^(?:what is|show|calculate) (?:the )?total (?:net|gross) (?:slab|space|floor) area\b/i.test(message.trim())
+        || /^(?:what are (?:the )?dimensions of|show dimensions of|measure) (?:room|space) "/i.test(message.trim());
+    const projectFile=/^\/(?:drawing|model|ifc|calc)(?:\s|$)/i.test(message.trim())||naturalSource;
+    if ((reference||projectFile) && !sessionId) throw new Error("Open a saved design session first.");
+    const body: Record<string, unknown> = projectFile?{session_id:sessionId,question:message.trim(),...(previousImageUrl?{previous_image_url:previousImageUrl}:{})}:reference
+        ? {session_id:sessionId, question:message.trim().replace(/^\/reference\s*/i,"")}
+        : { message, history };
+    if (!reference&&!projectFile) {
+        if (sessionId) body.session_id = sessionId;
+        if (jurisdiction === "US_IRC_BASELINE") body.jurisdiction = "US_IRC_BASELINE";
+        if (previousImageUrl) body.previous_image_url = previousImageUrl;
+    }
 
-    const response = await fetch(`${getApiBaseUrl()}/api/v1/chat/generate`, {
+    const response = await fetch(`${getApiBaseUrl()}/api/v1/chat/${projectFile?"project-file-query":reference?"reference":"generate"}`, {
         method: 'POST',
         headers,
         body: JSON.stringify(body),
@@ -75,7 +89,7 @@ export async function sendChatMessage(
     return response.json();
 }
 
-export async function createChatSession(title: string = "New Chat", token: string) {
+export async function createChatSession(title: string = "New Chat", token: string, projectId?: string) {
     const headers: Record<string, string> = {
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${token}`
@@ -83,9 +97,9 @@ export async function createChatSession(title: string = "New Chat", token: strin
     const res = await fetch(`${getApiBaseUrl()}/api/v1/chat/session`, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ title })
+        body: JSON.stringify({ title, ...(projectId ? {project_id: projectId} : {}) })
     });
-    if (!res.ok) throw new Error("Failed to create session");
+    if (!res.ok) throw new Error("Could not open design session (" + res.status + ").");
     return res.json();
 }
 
@@ -94,13 +108,6 @@ export async function fetchChatHistory(token: string): Promise<Array<{ id: strin
     const url = `${getApiBaseUrl()}/api/v1/chat/history`;
     const res = await fetch(url, { headers });
     if (!res.ok) {
-        // 401: token invalid/expired or backend auth mismatch — return empty so chat still works with a new session
-        if (res.status === 401) {
-            if (typeof window !== "undefined") {
-                console.warn("Chat history: unauthorized (401). Using empty history. Check backend Supabase JWT config if this persists.");
-            }
-            return [];
-        }
         let detail = `Failed to fetch history (${res.status})`;
         try {
             const body = await res.json();
@@ -118,7 +125,8 @@ export async function fetchChatHistory(token: string): Promise<Array<{ id: strin
         throw new Error(detail);
     }
     const data = await res.json();
-    return Array.isArray(data) ? data : [];
+    if (!Array.isArray(data)) throw new Error("Invalid chat history response");
+    return data;
 }
 
 export interface SessionMessageFromApi {
@@ -202,7 +210,7 @@ export async function deleteChatSession(sessionId: string, token: string) {
     return res.json();
 }
 
-export const downloadDxf = async (imageUrl: string, prompt?: string, token?: string) => {
+export const downloadDxf = async (imageUrl: string, prompt?: string, token?: string, messageId?:string) => {
     try {
         const headers: Record<string, string> = {
             'Content-Type': 'application/json',
@@ -214,7 +222,7 @@ export const downloadDxf = async (imageUrl: string, prompt?: string, token?: str
         const response = await fetch(`${getApiBaseUrl()}/api/v1/chat/dxf`, {
             method: 'POST',
             headers,
-            body: JSON.stringify({ image_url: imageUrl, prompt }),
+            body: JSON.stringify({ image_url: imageUrl, prompt, ...(messageId?{message_id:messageId}:{}) }),
         });
 
         if (!response.ok) {
@@ -247,7 +255,8 @@ export const downloadDesignFile = async (
     fileType: 'dxf' | 'dwg',
     prompt?: string,
     token?: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    messageId?:string
 ) => {
     const headers: Record<string, string> = {
         'Content-Type': 'application/json',
@@ -266,7 +275,7 @@ export const downloadDesignFile = async (
         response = await fetch(`${getApiBaseUrl()}/api/v1/chat/design-file`, {
             method: 'POST',
             headers,
-            body: JSON.stringify({ image_url: imageUrl, prompt, file_type: fileType }),
+            body: JSON.stringify({ image_url: imageUrl, prompt, file_type: fileType, ...(messageId?{message_id:messageId}:{}) }),
             signal: timeoutController.signal,
         });
     } catch (err) {
@@ -322,27 +331,64 @@ export const downloadDesignFile = async (
     return await response.blob();
 };
 
-export async function transcribeAudio(audioBlob: Blob, token?: string): Promise<string> {
+async function recordingToWav(blob: Blob): Promise<Blob> {
+    if (!blob.size || blob.size > 8 * 1024 * 1024) throw Error("Recording must be nonempty and at most 8 MB.");
+    const context = new AudioContext();
+    let decoded: AudioBuffer;
+    try { decoded = await context.decodeAudioData(await blob.arrayBuffer()); }
+    finally { await context.close(); }
+    if (!Number.isFinite(decoded.duration) || decoded.duration <= 0 || decoded.duration > 60) throw Error("Recording must be at most 60 seconds.");
+    const rate = 16000, frames = Math.max(1, Math.ceil(decoded.duration * rate));
+    const offline = new OfflineAudioContext(1, frames, rate);
+    const source = offline.createBufferSource();
+    source.buffer = decoded; source.connect(offline.destination); source.start();
+    const pcm = (await offline.startRendering()).getChannelData(0);
+    const buffer = new ArrayBuffer(44 + pcm.length * 2), view = new DataView(buffer);
+    const label = (at: number, value: string) => { for (let i=0; i<value.length; i++) view.setUint8(at+i,value.charCodeAt(i)); };
+    label(0,"RIFF"); view.setUint32(4,buffer.byteLength-8,true); label(8,"WAVE"); label(12,"fmt ");
+    view.setUint32(16,16,true); view.setUint16(20,1,true); view.setUint16(22,1,true); view.setUint32(24,rate,true);
+    view.setUint32(28,rate*2,true); view.setUint16(32,2,true); view.setUint16(34,16,true); label(36,"data"); view.setUint32(40,pcm.length*2,true);
+    for(let i=0;i<pcm.length;i++){const n=Math.max(-1,Math.min(1,pcm[i]));view.setInt16(44+i*2,n<0?n*32768:n*32767,true);}
+    return new Blob([buffer],{type:"audio/wav"});
+}
+
+export async function transcribeAudio(audioBlob: Blob, token?: string, sessionId?: string | null): Promise<string> {
     const formData = new FormData();
-    const extension = audioBlob.type.includes('mp4') ? 'mp4' : 'webm';
-    formData.append('file', audioBlob, `rec.${extension}`);
-
-    const headers: Record<string, string> = {};
-    if (token) {
-        headers['Authorization'] = `Bearer ${token}`;
+    formData.append("file", await recordingToWav(audioBlob), "recording.wav");
+    const headers: Record<string,string> = {};
+    if(token) headers.Authorization = "Bearer " + token;
+    const suffix=sessionId?"?session_id="+encodeURIComponent(sessionId):"";
+    const response = await fetch(getApiBaseUrl()+"/api/v1/transcribe"+suffix,{method:"POST",headers,body:formData,signal:AbortSignal.timeout(100000)});
+    if(!response.ok){
+        const data=await response.json().catch(()=>({}));
+        throw Error(typeof data.detail==="string"?data.detail:"Transcription failed.");
     }
-
-    const response = await fetch(`${getApiBaseUrl()}/api/v1/transcribe`, {
-        method: 'POST',
-        headers,
-        body: formData,
-    });
-
-    if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.detail || 'Transcription failed');
-    }
-
-    const data = await response.json();
+    const data=await response.json();
+    if(typeof data.text!=="string" || !data.text.trim())throw Error("Transcription returned no text.");
     return data.text;
+}
+
+
+export type ChatCadShape=({kind:"poly";points:[number,number][];closed:boolean}|{kind:"circle";center:[number,number];radius:number}|{kind:"text";point:[number,number];height:number;rotation:number;text:string}) & {handle?:string};
+export interface ChatDrawingEvidence {
+    message_id: string;
+    mode: "synthetic_qa" | "raster_unverified" | "native_measured";
+    layers: {name:string; entity_count:number; shapes?:ChatCadShape[]}[];
+    bounds?:[number,number,number,number];
+    file_id?:string;
+    source_sha256?:string;
+    insunits?:number;
+    geometry?:{exterior_width_m?:number;exterior_length_m?:number;wall_thickness_m?:number;interior_clear_area_m2:number;openings?:{kind:string;side:string;offset_m:number;clear_width_m:number}[];room_count?:number;rooms?:{room_name:string;x_m:number;y_m:number;exterior_width_m:number;exterior_length_m:number;interior_clear_area_m2:number}[]};
+    engineering_accuracy_verified: false;
+    limitations: string;
+}
+
+export async function fetchChatDrawingEvidence(messageId:string,token:string,signal?:AbortSignal):Promise<ChatDrawingEvidence>{
+    const response=await fetch(`${getApiBaseUrl()}/api/v1/chat/message/${encodeURIComponent(messageId)}/drawing-evidence`,{
+        headers:{Authorization:`Bearer ${token}`},cache:"no-store",signal
+    });
+    if(!response.ok)throw Error("Saved drawing evidence unavailable ("+response.status+").");
+    const data=await response.json() as ChatDrawingEvidence;
+    if(data.message_id!==messageId||!Array.isArray(data.layers)||data.engineering_accuracy_verified!==false)throw Error("Invalid drawing evidence.");
+    return data;
 }

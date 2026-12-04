@@ -1,0 +1,31 @@
+name: Real architectural floor raster segmentation
+on:
+  pull_request:
+    branches: ['fix/**']
+    paths: ['backend/scripts/train_floor_raster.py','.github/workflows/floor-raster-experiment.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      OMP_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Download pinned public source archive
+        run: curl --fail --location --proto '=https' --connect-timeout 30 --max-time 1500 --retry 2 --retry-max-time 1500 --max-filesize 1000000000 -o /tmp/swiss-dwellings.zip 'https://zenodo.org/records/7788422/files/swiss-dwellings-v3.0.0.zip?download=1'
+      - run: |
+          pip install --index-url https://download.pytorch.org/whl/cpu torch==2.6.0
+          pip install pillow==11.3.0 shapely==2.1.2 numpy==2.2.5 opencv-python-headless==4.12.0.88 safetensors==0.5.3
+      - run: python backend/scripts/train_floor_raster.py --archive /tmp/swiss-dwellings.zip --output-dir /tmp/floor-raster
+      - uses: actions/upload-artifact@v4
+        with:
+          name: architectural-full-floor-segmentation
+          path: /tmp/floor-raster/
+          retention-days: 14
+          if-no-files-found: error

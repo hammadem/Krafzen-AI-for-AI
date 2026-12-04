@@ -48,7 +48,7 @@ async def test_happy_path_queued_to_completed():
         patch.object(worker_service, "emit_export_event", event),
         patch.object(worker_service, "emit_notification", notification),
     ):
-        await worker_service.process_export_job(JOB.copy(), USER)
+        await worker_service.process_export_job({**JOB, "artifact_file_id": "verified-file"}, USER)
 
     assert [call.args[1] for call in advance.call_args_list] == [
         ExportStatus.PROCESSING,
@@ -171,25 +171,21 @@ async def test_export_without_artifact_is_not_marked_completed():
 
 
 @pytest.mark.asyncio
-async def test_completed_export_records_artifact_provenance():
+async def test_transient_artifact_descriptor_cannot_complete_export():
     job = {**JOB, "artifact": {"bucket": "exports", "path": "p/out.step", "name": "out.step"}}
-    create = AsyncMock(return_value={"id": "file-1"})
-
+    advance = AsyncMock(return_value={"id": JOB["id"]})
     with (
         patch.object(worker_service, "run_preflight_gate", AsyncMock(return_value=passing_preflight())),
         patch.object(worker_service, "run_postflight_gate", AsyncMock(return_value=passing_postflight())),
         patch.object(worker_service, "_run_export_pipeline", AsyncMock()),
-        patch.object(worker_service, "advance_export_status", AsyncMock(return_value={"id": JOB["id"]})),
+        patch.object(worker_service, "advance_export_status", advance),
         patch.object(worker_service, "emit_export_event", AsyncMock()),
         patch.object(worker_service, "emit_notification", AsyncMock()),
-        patch.object(worker_service, "create_artifact_file", create),
     ):
         await worker_service.process_export_job(job, USER)
 
-    saved = create.await_args.args[0]
-    assert saved["job_id"] == JOB["id"] and saved["project_id"] == JOB["project_id"]
-    assert create.await_args.args[1] == USER["user_id"]
-
+    assert advance.call_args.args[1] is ExportStatus.FAILED
+    assert not any(call.args[1] is ExportStatus.COMPLETED for call in advance.call_args_list)
 
 
 @pytest.mark.asyncio
