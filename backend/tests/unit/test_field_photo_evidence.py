@@ -20,7 +20,7 @@ PROJECT = "00000000-0000-0000-0000-000000000002"
 INSPECTION = "00000000-0000-0000-0000-000000000003"
 PHOTO = "00000000-0000-0000-0000-000000000004"
 USER = {"user_id": "00000000-0000-0000-0000-000000000001"}
-PATH = f"{USER['user_id']}/{PROJECT}/field/{INSPECTION}/photo_abc.jpg"
+PATH = f"{USER['user_id']}/{PROJECT}/field/{INSPECTION}/photo_0123456789abcdef0123456789abcdef.jpg"
 
 
 def picture(exif_gps=True):
@@ -51,7 +51,8 @@ def fake_photo_row(*, path=PATH, bucket="dxf-files"):
         "id": PHOTO, "project_id": PROJECT, "inspection_id": INSPECTION,
         "created_by": USER["user_id"], "bucket": bucket, "path": path,
         "mime_type": "image/jpeg", "size_bytes": 1000,
-        "source_metadata": {"malware_scan_completed": True, "exif_gps_removed": True},
+        "source_metadata": {"malware_scan_completed": True, "exif_gps_removed": True,
+                            "stored_bytes": 1000, "stored_sha256": "a" * 64},
     }
 
 
