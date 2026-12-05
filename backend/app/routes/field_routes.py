@@ -11,6 +11,7 @@ from app.services.field_evidence_service import (
     MAX_PHOTO_BYTES, generate_field_report_pdf, sanitized_photo_bytes,
 )
 from app.utils.storage_service import storage_service
+from app.services.field_photo_identity import validate_photo_record, validate_photo_bytes
 
 from typing import Literal
 from uuid import UUID
@@ -323,19 +324,12 @@ async def get_field_photo_signed_url(
     photo = response.data if response else None
     if not photo:
         raise HTTPException(status_code=404, detail="Field photo not found")
-    await _owned_field_inspection(str(photo["inspection_id"]), user)
-    project_id = str(photo["project_id"])
-    user_id = str(user["user_id"])
-    expected = f"{user_id}/{project_id}/field/{photo['inspection_id']}/"
-    path = photo.get("path")
+    inspection = await _owned_field_inspection(str(photo["inspection_id"]), user)
     client, bucket, region = storage_service.resolve_target_bucket_and_client(None)
-    if (
-        region != "global" or photo.get("bucket") != bucket
-        or not isinstance(path, str) or not path.startswith(expected)
-        or not path.endswith(".jpg") or chr(92) in path
-        or any(part in ("", ".", "..") for part in path.split("/"))
-    ):
-        raise HTTPException(status_code=409, detail="Unsafe field photo storage reference")
+    try:
+        path, _ = validate_photo_record(photo, inspection, user["user_id"], bucket, region)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail="Unverified field photo evidence") from exc
     try:
         signed = await run_in_threadpool(
             lambda: client.storage.from_(bucket).create_signed_url(path, 900)
@@ -376,18 +370,14 @@ async def analyze_field_photo(photo_id: UUID,payload: FieldVisualRequest,user:di
     inspection=await _owned_field_inspection(str(photo["inspection_id"]),user)
     pid=str(inspection["project_id"])
     await _writable_project(pid,user)
-    meta=photo.get("source_metadata") or {}
     client,bucket,region=storage_service.resolve_target_bucket_and_client(None)
-    path=photo.get("path")
-    expected=f"{user['user_id']}/{pid}/field/{inspection['id']}/"
-    if (str(photo.get("project_id"))!=pid or region!="global" or photo.get("bucket")!=bucket
-        or not isinstance(path,str) or not path.startswith(expected) or not path.endswith(".jpg")
-        or chr(92) in path or any(p in ("",".","..") for p in path.split("/"))
-        or meta.get("malware_scan_completed") is not True or meta.get("exif_gps_removed") is not True
-        or not 0<int(photo.get("size_bytes") or 0)<=MAX_PHOTO_BYTES):
-        raise HTTPException(status_code=409,detail="Unverified field photo evidence")
+    try:
+        path,meta=validate_photo_record(photo,inspection,user["user_id"],bucket,region)
+    except ValueError as exc:
+        raise HTTPException(status_code=409,detail="Unverified field photo evidence") from exc
     try:
         raw=await run_in_threadpool(lambda:client.storage.from_(bucket).download(path))
+        await run_in_threadpool(validate_photo_bytes,raw,meta)
         photo_part=await run_in_threadpool(resized_photo,raw,meta.get("stored_sha256"))
         drawing_part=None;drawing_hash=None
         if payload.drawing_file_id:
