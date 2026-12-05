@@ -1,8 +1,7 @@
-"""Project-backed DXF/DWG and visual-reference PDF export pipeline.
+"""Project-backed native/source evidence and visual-reference exports.
 
-Current implementation traces the persisted project image to vectors. It does NOT
-reconstruct dimensional CAD primitives or BIM geometry. IFC/Revit exports are not
-implemented and are explicitly rejected rather than uploading sample content.
+Revit exchange ZIPs contain genuine IFC, not native RVT. Raster traces are
+explicitly reference-only and do not certify engineering geometry.
 """
 
 import asyncio
@@ -39,7 +38,7 @@ async def _load_source_project(project_id: str, user_id: str) -> dict[str, Any]:
     """Load the persisted project and verify it belongs to the export requester."""
     response = await run_in_threadpool(
         lambda: db.table("projects")
-        .select("id,user_id,image_url,workspace_id")
+        .select("id,user_id,image_url,workspace_id,archived_at")
         .eq("id", project_id)
         .maybe_single()
         .execute()
@@ -49,6 +48,8 @@ async def _load_source_project(project_id: str, user_id: str) -> dict[str, Any]:
         raise RuntimeError("Export source project does not exist")
     if str(project.get("user_id") or "") != user_id:
         raise PermissionError("Export requester does not own the source project")
+    if project.get("archived_at"):
+        raise PermissionError("Archived project cannot generate new exports")
     return project
 
 
@@ -207,6 +208,47 @@ async def _load_imported_dxf(
     return raw, str(source["id"]), source_units, ("verified_native_dxf" if native else "verified_imported_dxf")
 
 
+
+async def _load_source_artifact(job,project_id,user_id,output):
+    from hashlib import sha256
+    from app.db.queries.file_queries import get_file
+    from app.services.source_export_service import inspect_source,build_source_artifact
+    meta=job.get("metadata") or {}
+    try:
+        fid=str(UUID(str(meta.get("source_file_id"))))
+        jid=str(UUID(str(job.get("source_job_id"))))
+    except (TypeError,ValueError) as exc:
+        raise RuntimeError("Select a real source file and job") from exc
+    record=await get_file(fid,{"user_id":user_id})
+    if not record or str(record.get("job_id"))!=jid or str(record.get("project_id"))!=project_id or record.get("archived_at"):
+        raise PermissionError("Source is outside the active project or job")
+    kind=record.get("file_type")
+    if kind not in ("dxf","ifc","pdf") or (output in ("ifc","pdf") and kind!=output) or (output=="revit_package" and kind!="ifc"):
+        raise RuntimeError("Unsupported source/output pair")
+    details=record.get("import_metadata") or {}
+    native=details.get("generation_method") in {"parametric_space_ifc_v1","parametric_room_v1","parametric_layout_v1","dxf_entity_revision_v1","dxf_opened_source_v1"}
+    path=record.get("path")
+    client,bucket,region=storage_service.resolve_target_bucket_and_client(None)
+    prefix=f"{user_id}/{project_id}/{'generated' if native else 'imports'}/{jid}/"
+    if region!="global" or record.get("bucket")!=bucket or not isinstance(path,str) or not path.startswith(prefix) or not path.lower().endswith("."+kind) or chr(92) in path or any(x in ("",".","..") for x in path.split("/")):
+        raise PermissionError("Unsafe export source storage reference")
+    size=record.get("size_bytes")
+    if not isinstance(size,int) or not 0<size<=(40 if kind=="ifc" else 25)*1024*1024:
+        raise RuntimeError("Source size exceeds limit")
+    raw=await run_in_threadpool(lambda:client.storage.from_(bucket).download(path))
+    if not isinstance(raw,bytes) or len(raw)!=size:raise RuntimeError("Source bytes differ from saved size")
+    digest=sha256(raw).hexdigest()
+    if native and (details.get("source_sha256")!=digest or details.get("engineering_accuracy_verified") is not False or details.get("requires_professional_review") is not True):
+        raise RuntimeError("Native source provenance mismatch")
+    for key in ("stored_sha256","stored_dxf_sha256"):
+        if details.get(key) and details[key]!=digest:raise RuntimeError("Stored source hash mismatch")
+    if kind=="ifc" and details.get("type")!="ifc":raise RuntimeError("IFC import evidence missing")
+    if kind=="pdf" and details.get("malware_scan_completed") is not True:raise RuntimeError("PDF scan evidence missing")
+    inspection=await asyncio.to_thread(inspect_source,raw,kind)
+    content,manifest=await asyncio.to_thread(build_source_artifact,raw,kind,output,project_id=project_id,file_id=fid,version=record.get("version") or 1,inspection=inspection)
+    return content,fid,manifest
+
+
 async def _convert_imported_dxf_to_dwg(raw: bytes) -> bytes:
     """Use a genuine configured ODA conversion. Never rename DXF as DWG."""
     import tempfile
@@ -256,10 +298,10 @@ async def _generate_file(image_source: str, export_format: str) -> bytes:
 async def run_export_generation(job: dict[str, Any]) -> dict[str, Any]:
     """Generate a genuine project-backed file and persist the artifact reference."""
     export_format = str(job.get("format") or "").lower()
-    if export_format not in ("dxf", "dwg", "pdf"):
+    if export_format not in ("dxf", "dwg", "pdf", "ifc", "csv", "json", "zip", "revit_package"):
         raise RuntimeError(
             f"Export format '{export_format}' has no implemented generator. "
-            "IFC and Revit packages must not contain placeholder bytes."
+            "Unsupported formats must not contain placeholder bytes."
         )
 
     project_id = str(job.get("project_id") or "")
@@ -293,7 +335,12 @@ async def run_export_generation(job: dict[str, Any]) -> dict[str, Any]:
     # trace. A file selection is fully revalidated at worker execution time.
     source_file_id = None
     units = None
-    if job.get("source_job_id") and export_format in ("dxf", "dwg"):
+    source_manifest=None
+    if export_format in ("ifc","csv","json","zip","revit_package") or (export_format=="pdf" and job.get("source_job_id")):
+        if workspace or org_id:raise PermissionError("Regional source export is not verified")
+        file_bytes,source_file_id,source_manifest=await _load_source_artifact(job,project_id,user_id,export_format)
+        generation_method="source_preserving_export_v1" if export_format==source_manifest["source_format"] else "source_evidence_bundle_v1"
+    elif job.get("source_job_id") and export_format in ("dxf", "dwg"):
         original_dxf, source_file_id, units, generation_method = await _load_imported_dxf(
             job, project_id, user_id
         )
@@ -319,9 +366,11 @@ async def run_export_generation(job: dict[str, Any]) -> dict[str, Any]:
         stage=PipelineStage.EXPORT_GENERATION.value,
         generation_method=generation_method,
     )
+    from hashlib import sha256
+    extension="zip" if export_format=="revit_package" else export_format
     filename = (
         f"export_{job_id}_{datetime.now(UTC).strftime('%Y%m%d_%H%M%S')}_"
-        f"{uuid4().hex[:12]}.{export_format}"
+        f"{uuid4().hex[:12]}.{extension}"
     )
 
     # Do not register or complete an export unless the upload succeeded.
@@ -329,7 +378,7 @@ async def run_export_generation(job: dict[str, Any]) -> dict[str, Any]:
         file_bytes=file_bytes,
         project_id=project_id,
         user_id=user_id,
-        file_extension=export_format,
+        file_extension=extension,
         filename=filename,
         organization_id=org_id,
     )
@@ -349,7 +398,7 @@ async def run_export_generation(job: dict[str, Any]) -> dict[str, Any]:
         "job_id": None,
         "path": storage_path,
         "file_type": export_format,
-        "mime_type": storage_service._content_type_for_extension(export_format),
+        "mime_type": storage_service._content_type_for_extension(extension),
         "size_bytes": len(file_bytes),
         "name": filename,
     }
@@ -370,6 +419,9 @@ async def run_export_generation(job: dict[str, Any]) -> dict[str, Any]:
             "generation_method": generation_method,
             "source_file_id": source_file_id,
             "source_insunits": units,
+            "artifact_sha256": sha256(file_bytes).hexdigest(),
+            "source_evidence": source_manifest,
+            "native_rvt_generated": False,
             "engineering_accuracy_verified": False,
         },
     }

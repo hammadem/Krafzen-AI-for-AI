@@ -87,7 +87,7 @@ def main():
             "name":"synthetic-worker-fixture.dxf","version":1}).execute()
         return pid,jid,row.data[0]["id"],raw
 
-    def finish(eid, pid, fid, raw, headers, outsider, log, *, units=4, method="verified_imported_dxf"):
+    def finish(eid, pid, fid, raw, headers, outsider, log, *, units=4, method="verified_imported_dxf", output="dxf"):
         route=API+"/api/v1/exports/"+eid
         assert check(requests.get(route,headers=headers,timeout=20))["status"]=="queued"
         assert requests.get(route,headers=outsider,timeout=20).status_code in (403,404)
@@ -115,9 +115,26 @@ def main():
             url=artifact["signed_url"]
             assert urlsplit(url).hostname in {"127.0.0.1","localhost"}
             data=requests.get(url,timeout=20)
-            assert data.status_code==200 and data.content==raw
-            parsed=ezdxf.read(io.StringIO(data.content.decode("utf-8")))
-            assert parsed.header["$INSUNITS"]==units and len(parsed.modelspace().query("LINE"))>=1
+            assert data.status_code==200
+            if output=="dxf":
+                assert data.content==raw
+                parsed=ezdxf.read(io.StringIO(data.content.decode("utf-8")))
+                assert parsed.header["$INSUNITS"]==units and len(parsed.modelspace().query("LINE"))>=1
+            else:
+                from hashlib import sha256
+                assert record["metadata"]["artifact_sha256"]==sha256(data.content).hexdigest()
+                assert record["metadata"]["source_evidence"]["source_sha256"]==sha256(raw).hexdigest()
+                if output=="json":
+                    assert data.json()["source_file_id"]==fid
+                elif output=="csv":
+                    import csv
+                    rows=list(csv.DictReader(io.StringIO(data.content.decode())))
+                    assert rows and rows[0]["source_file_id"]==fid
+                elif output=="zip":
+                    from zipfile import ZipFile
+                    with ZipFile(io.BytesIO(data.content)) as z:
+                        assert z.testzip() is None and z.read("source.dxf")==raw
+                        assert json.loads(z.read("manifest.json"))["source_file_id"]==fid
             assert record["metadata"]["generation_method"]==method
             return record
         finally:
@@ -143,6 +160,10 @@ def main():
                 "idempotency_key":str(uuid4()),"metadata":{"source_file_id":fid}},timeout=20),201)
             finish(queued["id"],pid,fid,raw,headers,browser_headers,worker_log)
             note("API queue, independent worker, real FK-compatible artifact, exact DXF bytes, units and cross-account denial verified")
+            for fmt in ("csv","json","zip"):
+                e=check(requests.post(API+"/api/v1/exports/",headers=headers,json={"project_id":pid,"source_job_id":jid,"format":fmt,"idempotency_key":str(uuid4()),"metadata":{"source_file_id":fid}},timeout=20),201)
+                finish(e["id"],pid,fid,raw,headers,browser_headers,worker_log,method="source_evidence_bundle_v1",output=fmt)
+            note("Actual worker CSV, JSON and ZIP source evidence, source and artifact hashes, exact ZIP bytes and cross-account denial")
             native_project=check(requests.post(API+"/api/v1/projects/",headers=headers,json={"input_text":"Native generated CAD worker acceptance"},timeout=20),201)["id"]
             native_job=check(requests.post(API+"/api/v1/jobs/",headers=headers,json={"project_id":native_project},timeout=20),201)["id"]
             generated=check(requests.post(API+"/api/v1/cad/rooms",headers=headers,json={
