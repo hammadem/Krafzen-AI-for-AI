@@ -94,3 +94,18 @@ def test_expanded_egress_and_extinguisher_rules(rule_id,edition,threshold):
     assert check(rule,threshold,adopted_edition="unverified")["counts"]["unknown"]==1
     assert check(rule,None)["counts"]["unknown"]==1
     assert check(rule,threshold,applicability_confirmed=False)["counts"]["unknown"]==1
+
+
+@pytest.mark.parametrize("rule_id,threshold,direction,chapter,section,unit",[["ADA-603.3-mirror-over-counter",40,"max",6,"603.3","in"],["ADA-603.3-mirror-other",35,"max",6,"603.3","in"],["ADA-603.4-shelf-low",40,"min",6,"603.4","in"],["ADA-603.4-shelf-high",48,"max",6,"603.4","in"],["ADA-606.4-metering-time",10,"min",6,"606.4","s"],["ADA-607.2-clear-width",30,"min",6,"607.2","in"],["ADA-607.2-permanent-seat-extension",12,"min",6,"607.2","in"],["ADA-608.5.1-control-low",38,"min",6,"608.5.1","in"],["ADA-608.5.1-control-high",48,"max",6,"608.5.1","in"],["ADA-608.5.1-control-offset",15,"max",6,"608.5.1","in"],["ADA-902.3-height-low",28,"min",9,"902.3","in"],["ADA-902.3-height-high",34,"max",9,"902.3","in"],["ADA-904.4.1-parallel-length",36,"min",9,"904.4.1","in"],["ADA-904.4.1-parallel-height",36,"max",9,"904.4.1","in"],["ADA-904.4.2-forward-length",30,"min",9,"904.4.2","in"],["ADA-904.4.2-forward-height",36,"max",9,"904.4.2","in"]])
+def test_bathing_and_counter_scope(rule_id,threshold,direction,chapter,section,unit):
+    rule=next(r for r in RULES if r["rule_id"]==rule_id)
+    assert (rule["edition"],rule["section_reference"],rule["unit"])==("2010",section,unit)
+    assert rule["source_url"]==f"https://www.access-board.gov/ada/chapter/ch0{chapter}/"
+    assert check(rule,threshold)["counts"]["pass"]==1
+    invalid=threshold-0.01 if direction=="min" else threshold+0.01
+    assert check(rule,invalid)["counts"]["fail"]==1
+    assert check(rule,None)["counts"]["unknown"]==1
+    assert check(rule,threshold,adopted_edition="unknown")["counts"]["unknown"]==1
+    assert check(rule,threshold,applicability_confirmed=False)["counts"]["unknown"]==1
+    assert check(rule,threshold,element_reference=" ")["counts"]["unknown"]==1
+    assert check(rule,threshold)["complete_code_compliance_determined"] is False
