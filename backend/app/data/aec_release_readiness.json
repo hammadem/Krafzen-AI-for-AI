@@ -1,0 +1,80 @@
+{
+  "status": "blocked",
+  "comprehensive_accuracy_established": false,
+  "professional_verification": "not_completed",
+  "release_scope": "Existing limited source-grounded and advisory functions only; experimental models are not promoted.",
+  "proposed_acceptance_policy": {
+    "note": "Proposed engineering release criteria, not a standard or certification. Must be confirmed by independent reviewers before use.",
+    "minimum_external_case_count_per_task": 200,
+    "minimum_external_accepted_precision": 0.98,
+    "minimum_coverage": 0.8,
+    "minimum_wilson_lower_bound": 0.95,
+    "critical_false_accepts_allowed": 0,
+    "required_drawing_labels": [
+      "walls",
+      "doors",
+      "windows",
+      "columns",
+      "stairs",
+      "dimensions",
+      "sheet_references",
+      "mechanical",
+      "electrical",
+      "plumbing"
+    ],
+    "required_independent_review_roles": [
+      "licensed_architect",
+      "licensed_structural_engineer",
+      "licensed_civil_engineer",
+      "licensed_mechanical_engineer",
+      "licensed_electrical_engineer",
+      "data_rights_reviewer"
+    ]
+  },
+  "disciplines": [
+    {
+      "name": "Architectural reasoning",
+      "state": "blocked",
+      "reason": "Cross-source architectural question coverage and professional review not met."
+    },
+    {
+      "name": "Visual drawing interpretation",
+      "state": "blocked",
+      "reason": "Independent full-sheet retrieval and per-class visual accuracy gates not met."
+    },
+    {
+      "name": "General engineering AI",
+      "state": "blocked",
+      "reason": "Bounded numerical checks are not end-to-end professional engineering validation."
+    }
+  ],
+  "review_receipts": [],
+  "review_requirements": [
+    "Independently verify reviewer identity and current professional registration with relevant authority; no AI-generated or self-attested approval.",
+    "Use externally approved artifact, evaluation and exact release revision hashes; review limitations and unresolved errors.",
+    "Obtain explicit source-image training rights, independent annotation agreement, external validation and safety critical abstention evidence.",
+    "Reviewers provide scoped signed receipts, not a blanket certification or approval of individual customer projects."
+  ],
+  "source_evidence": [
+    {
+      "label": "Independent AEC construction document baseline",
+      "url": "https://github.com/hammadem/Krafzen-AI-for-AI/actions/runs/46738015412",
+      "result": "5 scored tracing tasks; page precision 22.22%, recall 20%; 0 exact page sets."
+    },
+    {
+      "label": "Independent numerical methods",
+      "url": "https://github.com/hammadem/Krafzen-AI-for-AI/actions/runs/46733771976",
+      "result": "2356/2356 checks; limited idealized methods."
+    },
+    {
+      "label": "Building-disjoint room classification",
+      "url": "https://github.com/hammadem/Krafzen-AI-for-AI/actions/runs/46728529442",
+      "result": "2969/3022; comparable annotated fixture context, not raw drawings."
+    },
+    {
+      "label": "Professional engineering benchmark PLE",
+      "url": "https://huggingface.co/datasets/google/physical-engineerings-last-exam",
+      "result": "Licensed practicing engineers authored benchmark tasks; gated dataset, access not acquired; no scores claimed."
+    }
+  ]
+}

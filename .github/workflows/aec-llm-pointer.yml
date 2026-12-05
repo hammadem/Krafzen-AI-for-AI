@@ -1,0 +1,31 @@
+name: AEC constrained language-model pointer
+on:
+  pull_request:
+    branches: ['fix/**']
+    paths: ['backend/scripts/train_aec_llm_pointer.py','.github/workflows/aec-llm-pointer.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      HF_HUB_DISABLE_TELEMETRY: '1'
+      TOKENIZERS_PARALLELISM: 'false'
+      OMP_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: |
+          pip install --index-url https://download.pytorch.org/whl/cpu torch==2.6.0
+          pip install transformers==4.51.3 peft==0.15.2 accelerate==1.6.0 ifcopenshell==0.9.0.post1 requests==2.34.2 huggingface-hub==0.36.2
+      - run: python backend/scripts/train_aec_llm_pointer.py --output-dir /tmp/krafzen-llm-pointer --steps 256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aec-constrained-llm-adapter
+          path: /tmp/krafzen-llm-pointer
+          retention-days: 14
+          if-no-files-found: error

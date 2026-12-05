@@ -53,7 +53,7 @@ Go to **Render Dashboard** > **Settings** > **Environment** and add the followin
 | `USE_GEMINI_FOR_IMAGE` | `true` or `false`. |
 | `HF_TOKEN` | Hugging Face Access Token. |
 | `HF_ENDPOINT_URL` | Endpoint for the CAD LLM. |
-| `DXF_GENERATION_METHOD` | `local` or `api`. |
+| `DXF_GENERATION_METHOD` | `LOCAL` (case-insensitive). Legacy `API` is unsupported and rejected before AI calls. |
 | `STRIPE_SECRET_KEY` | Stripe Secret Key. |
 | `STRIPE_WEBHOOK_SECRET` | Stripe Webhook Secret. |
 | `STRIPE_PRICE_ID_100_MINS` | Stripe Price ID. |

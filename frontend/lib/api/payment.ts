@@ -129,3 +129,63 @@ export async function getSubscriptionStatus(
 
     throw new Error(response.error?.message || "Failed to get subscription status");
 }
+
+
+/** Stripe invoices resolved server-side by the authenticated user's customer ID. */
+export interface StripeInvoice {
+    id: string;
+    number: string | null;
+    created: number | null;
+    status: string | null;
+    currency: string | null;
+    amount_due: number | null;
+    amount_paid: number | null;
+    hosted_invoice_url: string | null;
+    invoice_pdf: string | null;
+}
+
+export async function getCustomerInvoices(user: User | null): Promise<StripeInvoice[]> {
+    const invoices: StripeInvoice[] = [];
+    const seen = new Set<string>();
+    let cursor: string | null = null;
+    // Bound total requests; never silently present an incomplete history as complete.
+    for (let page = 0; page < 40; page++) {
+        const url: string = "/api/v1/payments/invoices" +
+            (cursor ? `?starting_after=${encodeURIComponent(cursor)}` : "");
+        const response = await apiClient("GET", url, user);
+        if (!response.ok || !response.data) {
+            throw new Error(response.error?.message || "Invoice history unavailable");
+        }
+        const body = response.data as unknown as { invoices?: StripeInvoice[]; next_cursor?: string | null };
+        if (!Array.isArray(body.invoices) || body.invoices.length > 25) {
+            throw new Error("Invalid invoice response");
+        }
+        for (const invoice of body.invoices) {
+            if (!invoice || typeof invoice.id !== "string" || !/^in_[A-Za-z0-9]+$/.test(invoice.id)
+                || seen.has(invoice.id)) throw new Error("Invalid or repeated invoice");
+            seen.add(invoice.id);
+            invoices.push(invoice);
+        }
+        if (body.next_cursor === null) return invoices;
+        if (typeof body.next_cursor !== "string" || !body.invoices.length
+            || body.next_cursor !== body.invoices[body.invoices.length - 1].id
+            || cursor === body.next_cursor) throw new Error("Invalid invoice page cursor");
+        cursor = body.next_cursor;
+    }
+    throw new Error("Invoice history exceeds the workspace limit. Open the billing portal for complete history.");
+}
+
+export async function createBillingPortalSession(user: User | null): Promise<string> {
+    const response = await apiClient("POST", "/api/v1/payments/portal-session", user);
+    if (!response.ok || !response.data) {
+        throw new Error(response.error?.message || "Billing portal unavailable");
+    }
+    const data = response.data as unknown as { url?: string };
+    if (!data.url) throw new Error("Billing portal did not return a URL");
+    const destination = new URL(data.url);
+    if (destination.protocol !== "https:" ||
+        (!destination.hostname.endsWith(".stripe.com") && destination.hostname !== "stripe.com")) {
+        throw new Error("Billing portal returned an unsafe URL");
+    }
+    return destination.toString();
+}

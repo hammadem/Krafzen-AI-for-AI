@@ -1,0 +1,28 @@
+name: IFC-Bench licensed acquisition and reasoning baseline
+on:
+  pull_request:
+    branches: ['fix/**']
+    paths: ['backend/scripts/train_ifc_bench.py','.github/workflows/ifc-bench-acquisition.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  acquire-train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      HF_HUB_DISABLE_TELEMETRY: '1'
+      OMP_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install requests==2.32.3 huggingface-hub==0.36.2 ifcopenshell==0.9.0.post1 numpy==2.2.5 scikit-learn==1.6.1
+      - run: python backend/scripts/train_ifc_bench.py --output-dir /tmp/ifc-bench
+      - uses: actions/upload-artifact@v4
+        with:
+          name: licensed-ifc-bench-evidence
+          path: /tmp/ifc-bench/
+          retention-days: 14
+          if-no-files-found: error

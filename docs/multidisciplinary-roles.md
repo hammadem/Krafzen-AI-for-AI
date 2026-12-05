@@ -1,0 +1,5 @@
+# Multidisciplinary role enforcement
+
+Owner is determined from workspaces.owner_id, never an invitation. Owner alone invites, changes roles, removes members and creates/revokes personal-project tasks. Admin, project manager, BIM coordinator, reviewer and legacy member may receive tasks in any discipline; architect is restricted to architecture, engineer to structural/mechanical/electrical/plumbing/site. Viewer cannot contribute. A reviewer submits a review task, not certification. Task transitions require live membership and current role in SQL. Enterprise permission middleware rechecks database rather than cached roles. Specialists cannot modify residency or branding settings.
+
+This is discipline-aware task collaboration, not general delegated file editing or organization-owned project authoring. Owner-only project ACLs remain intentional. Verify isolated acceptance and browser denial before rollout; apply migration 032 after 031.

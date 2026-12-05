@@ -22,10 +22,9 @@ from fastapi import (
 from fastapi.concurrency import run_in_threadpool
 
 from app.core.config import settings
-from app.db.queries.project_queries import update_project
+from app.db.queries.project_queries import get_project, update_generated_project_assets
 from app.db.supabase_client import db
 from app.middlewares.auth import require_auth
-from app.models.project_model import ProjectUpdate
 from app.schemas.parser import (
     CADFileType,
     ParsingRequest,
@@ -94,12 +93,6 @@ except ImportError as e:
     cadllm_service = None
 
 try:
-    from app.services.external_dxf_service import external_dxf_service
-except ImportError as e:
-    logger.warning(f"Failed to import external_dxf_service: {e}.")
-    external_dxf_service = None
-
-try:
     from app.services.local_dxf_service import local_dxf_service
 except ImportError as e:
     logger.warning(f"Failed to import local_dxf_service: {e}.")
@@ -114,6 +107,19 @@ except ImportError as e:
 router = APIRouter()
 
 
+def _require_local_dxf_service():
+    """Reject retired or invalid conversion modes before invoking AI providers."""
+    method = str(settings.DXF_GENERATION_METHOD or "").strip().upper()
+    if method != "LOCAL":
+        raise HTTPException(
+            status_code=503,
+            detail="Unsupported DXF conversion configuration. Configure LOCAL.",
+        )
+    if local_dxf_service is None:
+        raise HTTPException(status_code=503, detail="Local DXF service unavailable.")
+    return local_dxf_service
+
+
 @router.post("/generate-from-audio")
 async def generate_dxf_from_audio(
     file: UploadFile = File(...),
@@ -124,7 +130,7 @@ async def generate_dxf_from_audio(
 ):
     """
     Generate DXF file related to audio input using the Unified Flow:
-    Audio -> Gemini Transcribe -> CADLLM Prompt Enhancement -> Gemini Validate & Fix -> Gemini Image -> API2Convert -> DXF
+    Audio -> Gemini Transcribe -> CADLLM Prompt Enhancement -> Gemini Validate & Fix -> Gemini Image -> Local Potrace -> DXF
     """
     if not gemini_transcription_service:
         raise HTTPException(
@@ -134,10 +140,7 @@ async def generate_dxf_from_audio(
         raise HTTPException(status_code=503, detail="CADLLM service unavailable.")
     if not gemini_service:
         raise HTTPException(status_code=503, detail="Gemini service unavailable.")
-    if settings.DXF_GENERATION_METHOD == "API" and not external_dxf_service:
-        raise HTTPException(status_code=503, detail="External DXF service unavailable.")
-    if settings.DXF_GENERATION_METHOD == "LOCAL" and not local_dxf_service:
-        raise HTTPException(status_code=503, detail="Local DXF service unavailable.")
+    converter = _require_local_dxf_service()
 
     try:
         # 1. Transcribe
@@ -151,12 +154,10 @@ async def generate_dxf_from_audio(
         if not transcribed_text:
             raise HTTPException(status_code=400, detail="Transcription failed/empty.")
 
-        logger.info(f"Transcribed Text: {transcribed_text}")
 
         # 2. Enhance Prompt (CADLLM)
         logger.info("Enhancing prompt with CADLLM...")
         enhanced_prompt = await cadllm_service.enhance_prompt(transcribed_text)
-        logger.info(f"Enhanced Prompt: {enhanced_prompt}")
 
         # 3. Generate Image (Gemini)
         logger.info("Generating Image with Gemini...")
@@ -168,12 +169,8 @@ async def generate_dxf_from_audio(
             raise HTTPException(status_code=500, detail="Image generation failed.")
 
         # 4. Convert to DXF
-        if settings.DXF_GENERATION_METHOD == "LOCAL":
-            logger.info("Converting Image to DXF (Local - Potrace)...")
-            dxf_path = await local_dxf_service.convert_to_dxf(image_url)
-        else:
-            logger.info("Converting Image to DXF (API)...")
-            dxf_path = await external_dxf_service.convert_to_dxf(image_url)
+        logger.info("Converting Image to DXF (Local - Potrace)...")
+        dxf_path = await converter.convert_to_dxf(image_url)
 
         # 5. Return File
         dxf_bytes = await asyncio.to_thread(Path(dxf_path).read_bytes)
@@ -207,22 +204,18 @@ async def generate_dxf_from_text(
 ):
     """
     Generate DXF file from text input using the Unified Flow:
-    Text -> CADLLM Prompt Enhancement -> Gemini Validate & Fix -> Gemini Image -> API2Convert -> DXF
+    Text -> CADLLM Prompt Enhancement -> Gemini Validate & Fix -> Gemini Image -> Local Potrace -> DXF
     """
     if not cadllm_service:
         raise HTTPException(status_code=503, detail="CADLLM service unavailable.")
     if not gemini_service:
         raise HTTPException(status_code=503, detail="Gemini service unavailable.")
-    if settings.DXF_GENERATION_METHOD == "API" and not external_dxf_service:
-        raise HTTPException(status_code=503, detail="External DXF service unavailable.")
-    if settings.DXF_GENERATION_METHOD == "LOCAL" and not local_dxf_service:
-        raise HTTPException(status_code=503, detail="Local DXF service unavailable.")
+    converter = _require_local_dxf_service()
 
     try:
         # 1. Enhance Prompt (CADLLM)
         logger.info("Enhancing prompt with CADLLM...")
         enhanced_prompt = await cadllm_service.enhance_prompt(request.text)
-        logger.info(f"Enhanced Prompt: {enhanced_prompt}")
 
         # 2. Generate Image (Gemini)
         logger.info("Generating Image with Gemini...")
@@ -234,12 +227,8 @@ async def generate_dxf_from_text(
             raise HTTPException(status_code=500, detail="Image generation failed.")
 
         # 3. Convert to DXF
-        if settings.DXF_GENERATION_METHOD == "LOCAL":
-            logger.info("Converting Image to DXF (Local - Potrace)...")
-            dxf_path = await local_dxf_service.convert_to_dxf(image_url)
-        else:
-            logger.info("Converting Image to DXF (API)...")
-            dxf_path = await external_dxf_service.convert_to_dxf(image_url)
+        logger.info("Converting Image to DXF (Local - Potrace)...")
+        dxf_path = await converter.convert_to_dxf(image_url)
 
         # 4. Return File
         dxf_bytes = await asyncio.to_thread(Path(dxf_path).read_bytes)
@@ -273,14 +262,22 @@ async def generate_and_store_dxf(
     user: dict = Depends(require_auth),
 ):
     """Generate DXF/DWG from text and optionally store on project."""
+    # Verify the project belongs to the caller before sending source text to
+    # external AI providers, processing CAD or uploading a generated artifact.
+    owned_project = None
+    if project_id:
+        owned_project = await get_project(project_id, user)
+        if not owned_project:
+            raise HTTPException(status_code=404, detail="Project not found")
+        if owned_project.get("archived_at"):
+            raise HTTPException(status_code=409, detail="Restore archived project before CAD generation")
+        if owned_project.get("workspace_id"):
+            raise HTTPException(status_code=503, detail="Enterprise CAD generation requires verified regional processing")
     if not cadllm_service:
         raise HTTPException(status_code=503, detail="CADLLM service unavailable.")
     if not gemini_service:
         raise HTTPException(status_code=503, detail="Gemini service unavailable.")
-    if settings.DXF_GENERATION_METHOD == "API" and not external_dxf_service:
-        raise HTTPException(status_code=503, detail="External DXF service unavailable.")
-    if settings.DXF_GENERATION_METHOD == "LOCAL" and not local_dxf_service:
-        raise HTTPException(status_code=503, detail="Local DXF service unavailable.")
+    converter = _require_local_dxf_service()
 
     try:
         # 1. Enhance Prompt (CADLLM)
@@ -294,12 +291,8 @@ async def generate_and_store_dxf(
         if "placehold.co" in image_url:
             raise HTTPException(status_code=500, detail="Image generation failed.")
 
-        if settings.DXF_GENERATION_METHOD == "LOCAL":
-            logger.info("Converting Image to DXF (Local - Potrace)...")
-            dxf_path = await local_dxf_service.convert_to_dxf(image_url)
-        else:
-            logger.info("Converting Image to DXF (API)...")
-            dxf_path = await external_dxf_service.convert_to_dxf(image_url)
+        logger.info("Converting Image to DXF (Local - Potrace)...")
+        dxf_path = await converter.convert_to_dxf(image_url)
 
         dxf_bytes = await asyncio.to_thread(Path(dxf_path).read_bytes)
 
@@ -334,7 +327,9 @@ async def generate_and_store_dxf(
             if not user_id:
                 raise HTTPException(status_code=401, detail="User ID not found")
 
-            org_id = await _resolve_project_org_id(project_id)
+            # Personal-project storage only until region-isolated enterprise
+            # processing is certified. No privileged project-region lookup.
+            org_id = None
 
             # Pass organization_id to target regional bucket
             dxf_url = await storage_service.upload_cad_file(
@@ -354,18 +349,15 @@ async def generate_and_store_dxf(
                     organization_id=org_id,
                 )
 
-            update_payload = ProjectUpdate(
-                image_url=image_public_url,
-                dxf_url=dxf_url,
-                dwg_url=dwg_url,
-            )
             if dxf_url or dwg_url or image_public_url:
-                await update_project(
+                await update_generated_project_assets(
                     project_id=project_id,
-                    update_data=update_payload,
                     user=user,
+                    image_url=image_public_url,
+                    dxf_url=dxf_url,
+                    dwg_url=dwg_url,
                 )
-                logger.info("✅ CAD files stored and project updated: %s", project_id)
+                logger.info("CAD artifacts persisted to owned project: %s", project_id)
 
         return {
             "status": "success",
@@ -417,8 +409,13 @@ async def download_project_dxf(
         if not user_id:
             raise HTTPException(status_code=401, detail="User ID not found")
 
+        owned_project = await get_project(project_id, user)
+        if not owned_project:
+            raise HTTPException(status_code=404, detail="Project not found")
+        if owned_project.get("workspace_id"):
+            raise HTTPException(status_code=503, detail="Enterprise CAD download requires verified regional processing")
         ext = "dwg" if file_type == CADFileType.DWG else "dxf"
-        org_id = await _resolve_project_org_id(project_id)
+        org_id = None
 
         file_bytes = await storage_service.download_cad_file(
             project_id=project_id,

@@ -1,4 +1,6 @@
 "use client";
+import AecIntentPreview from "@/components/AecIntentPreview";
+import { downloadRasterImage } from "@/lib/downloadRasterImage";
 import React, { useState, useEffect, useRef } from 'react';
 import { useChat } from '@/context/ChatContext';
 import { useAuth } from '@/context/AuthContext';
@@ -35,7 +37,7 @@ import Link from 'next/link';
 import { formatDate } from '@/lib/utils';
 import { Button } from "@/components/ui/button";
 import { downloadComplianceReportTxt } from "@/lib/complianceReport";
-import { type CompliancePayload, downloadDesignFile, downloadDxf } from "@/lib/api/chat";
+import { type CompliancePayload, type ChatDrawingEvidence, fetchChatDrawingEvidence, downloadDesignFile, downloadDxf } from "@/lib/api/chat";
 import { createClient } from "@/lib/supabase/supabaseClient";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Dialog, DialogContent, DialogTrigger, DialogTitle } from "@/components/ui/dialog";
@@ -116,7 +118,8 @@ export default function WorkspaceLayout() {
     messages, 
     sessions, 
     currentSessionId, 
-    isLoading, 
+    isLoading,
+    isLoadingMessages,
     inputValue, 
     setInputValue, 
     setCurrentSessionId, 
@@ -133,7 +136,16 @@ export default function WorkspaceLayout() {
   const { user, logout, session } = useAuth();
   
   const [activeTab, setActiveTab] = useState('parameters');
+  const [designSearch, setDesignSearch] = useState('');
+  const filteredSessions = sessions.filter(s => s.title.toLowerCase().includes(designSearch.trim().toLowerCase()));
   const [isRecording, setIsRecording] = useState(false);
+  const [transcribing,setTranscribing]=useState(false);
+  const micStream=useRef<MediaStream|null>(null);
+  const micEpoch=useRef(0);
+  const micBusy=useRef(false);
+  const micTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
+  const [voiceDraft,setVoiceDraft]=useState(false);
+  useEffect(()=>{return()=>{micEpoch.current++;if(micTimer.current)clearTimeout(micTimer.current);micTimer.current=null;const r=mediaRecorderRef.current;if(r&&r.state!=="inactive"){r.onstop=null;r.stop();}micStream.current?.getTracks().forEach(t=>t.stop());};},[user?.userId,currentSessionId]);
   const [showAccountMenu, setShowAccountMenu] = useState(false);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [isCommentSidebarOpen, setIsCommentSidebarOpen] = useState(false);
@@ -142,21 +154,12 @@ export default function WorkspaceLayout() {
   const promptInputRef = useRef<HTMLTextAreaElement>(null);
   const accountMenuRef = useRef<HTMLDivElement>(null);
   
-  // Project Metadata state
-  const [isAutoProject, setIsAutoProject] = useState(true);
-  const [projectMetadata, setProjectMetadata] = useState({
-    projectName: 'Default Project',
-    location: 'Casper, WY',
-    climateZone: '6B'
-  });
-
-  // Units & Format state
-  const [units, setUnits] = useState<'Imperial' | 'Metric'>('Imperial');
-  const [outputFormat, setOutputFormat] = useState<'DWG' | 'DXF' | 'RVT'>('DWG');
-  const [drawingScale, setDrawingScale] = useState('1/4" = 1\'-0"');
-
+  const [outputFormat,setOutputFormat]=useState<'DXF'|'DWG'>('DXF');
+  const [zoom,setZoom]=useState(100);
+  const [exportBusy,setExportBusy]=useState(false);
+  const [actionError,setActionError]=useState("");
   // Canvas View Mode state
-  const [canvasViewMode, setCanvasViewMode] = useState<'2d' | '3d' | 'code' | 'chat'>('2d');
+  const [canvasViewMode, setCanvasViewMode] = useState<'2d' | 'code' | 'chat'>('2d');
   const [isChatOverlayCollapsed, setIsChatOverlayCollapsed] = useState(false);
   const [feedbackPopoverMessageId, setFeedbackPopoverMessageId] = useState<string | null>(null);
   const [feedbackReason, setFeedbackReason] = useState("");
@@ -214,53 +217,14 @@ export default function WorkspaceLayout() {
 
   useEffect(() => {
     setSelectedMessageId(null);
+    setZoom(100);setActionError("");
   }, [messages.length, currentSessionId]);
+  useEffect(()=>{setIsRecording(false);setTranscribing(false);setVoiceDraft(false);},[user?.userId,currentSessionId]);
 
   const handleDownloadMessageImage = async (imageUrl: string) => {
-    try {
-        let blob: Blob;
-        try {
-            const response = await fetch(imageUrl);
-            if (response.ok) {
-                blob = await response.blob();
-            } else {
-                throw new Error("Direct fetch failed");
-            }
-        } catch (e) {
-            const proxyUrl = `/api/proxy-image?url=${encodeURIComponent(imageUrl)}`;
-            const response = await fetch(proxyUrl);
-            if (!response.ok) throw new Error("Proxy fetch failed");
-            blob = await response.blob();
-        }
-
-        const blobUrl = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = blobUrl;
-        link.download = `design-${new Date().getTime()}.png`;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        setTimeout(() => URL.revokeObjectURL(blobUrl), 100);
-    } catch (error) {
-        console.error("Download failed:", error);
-        const link = document.createElement('a');
-        link.href = imageUrl;
-        link.target = '_blank';
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-    }
+      try { await downloadRasterImage(imageUrl); }
+      catch (error) { alert(error instanceof Error ? error.message : "Image download failed."); }
   };
-
-  // Compliance & Generation toggles
-  const [complianceToggles, setComplianceToggles] = useState({
-    adaRadius: true,
-    energyCode: true,
-    egressCheck: true,
-    autoDimension: true,
-    layerSeparation: true
-  });
-  const [generationQuality, setGenerationQuality] = useState<'Draft' | 'Production' | 'Iterate'>('Production');
 
   // Close account menu on outside click
   useEffect(() => {
@@ -273,40 +237,40 @@ export default function WorkspaceLayout() {
     return () => document.removeEventListener('mousedown', handler);
   }, [showAccountMenu]);
 
-  const handleMicClick = async () => {
-    if (isRecording) {
-      mediaRecorderRef.current?.stop();
-      setIsRecording(false);
-    } else {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        const recorder = new MediaRecorder(stream);
-        mediaRecorderRef.current = recorder;
-        chunksRef.current = [];
-        recorder.ondataavailable = (e) => { if (e.data.size > 0) chunksRef.current.push(e.data); };
-        recorder.onstop = async () => {
-          const blob = new Blob(chunksRef.current, { type: recorder.mimeType || 'audio/webm' });
-          try {
-            setInputValue("Transcribing...");
-            const token = session?.access_token;
-            if (token) {
-               const { transcribeAudio } = await import("@/lib/api/chat");
-               const text = await transcribeAudio(blob, token);
-               setInputValue(text);
-            }
-          } catch (error) {
-            console.error("Transcription error:", error);
-            setInputValue("Error transcribing audio.");
-          }
-          stream.getTracks().forEach(track => track.stop());
-        };
-        recorder.start();
-        setIsRecording(true);
-      } catch (err) {
-        console.error("Error accessing microphone:", err);
-        alert("Could not access microphone.");
-      }
-    }
+  const handleMicClick=async()=>{
+    if(isRecording){if(mediaRecorderRef.current?.state==="recording")mediaRecorderRef.current.stop();setIsRecording(false);return;}
+    if(transcribing||micBusy.current||!session?.access_token)return;
+    if(!navigator.mediaDevices?.getUserMedia||typeof MediaRecorder==="undefined"){setActionError("Voice recording is unavailable in this browser.");return;}
+    micBusy.current=true;setActionError("");
+    const epoch=micEpoch.current;
+    let stream:MediaStream|undefined;
+    try{
+      stream=await navigator.mediaDevices.getUserMedia({audio:true});
+      if(epoch!==micEpoch.current){stream.getTracks().forEach(t=>t.stop());return;}
+      micStream.current=stream;
+      const recorder=new MediaRecorder(stream);
+      mediaRecorderRef.current=recorder;chunksRef.current=[];
+      let recordedBytes=0;
+      recorder.ondataavailable=e=>{if(e.data.size>0){recordedBytes+=e.data.size;if(recordedBytes<=8*1024*1024)chunksRef.current.push(e.data);else if(recorder.state==="recording")recorder.stop();}};
+      recorder.onstop=async()=>{
+        if(micTimer.current)clearTimeout(micTimer.current);micTimer.current=null;
+        stream?.getTracks().forEach(t=>t.stop());
+        if(epoch!==micEpoch.current)return;
+        setIsRecording(false);setTranscribing(true);
+        try{
+          if(recordedBytes>8*1024*1024)throw Error("Recording exceeded 8 MB.");
+          const blob=new Blob(chunksRef.current,{type:recorder.mimeType||"audio/webm"});
+          if(!blob.size)throw Error("No audio recorded.");
+          const {transcribeAudio}=await import("@/lib/api/chat");
+          const text=await transcribeAudio(blob,session.access_token,currentSessionId);
+          if(epoch===micEpoch.current){setInputValue(text);setVoiceDraft(true);}
+        }catch(e){if(epoch===micEpoch.current)setActionError(e instanceof Error?e.message:"Transcription failed.");}
+        finally{if(epoch===micEpoch.current)setTranscribing(false);}
+      };
+      recorder.start(1000);setIsRecording(true);
+      micTimer.current=setTimeout(()=>{if(recorder.state==="recording")recorder.stop();},55000);
+    }catch(e){stream?.getTracks().forEach(t=>t.stop());setActionError("Could not access microphone. Check browser permissions.");}
+    finally{micBusy.current=false;}
   };
 
   useEffect(() => {
@@ -321,10 +285,7 @@ export default function WorkspaceLayout() {
   // Shared Subscription Logic
   const isTrial = !user?.has_active_subscription;
   const plan = (user?.subscription_plan || 'free').toLowerCase();
-  let totalRequests = 0;
-  if (plan.includes('starter')) totalRequests = 50;
-  else if (plan.includes('professional')) totalRequests = 300;
-  else if (plan.includes('enterprise')) totalRequests = 2000;
+  const totalRequests=user?.plan_requests_total??0;
   const currentRequests = !isTrial ? (user?.plan_requests_remaining ?? 0) : 0;
   const displayTotalRequests = totalRequests;
   const requestsPercentage = displayTotalRequests > 0
@@ -337,85 +298,56 @@ export default function WorkspaceLayout() {
     : null;
   const lastImage = selectedMsg?.imageUrl || (assistantImageMessages.length > 0 ? assistantImageMessages[assistantImageMessages.length - 1].imageUrl : undefined);
   const activeMessage = selectedMsg || (assistantImageMessages.length > 0 ? assistantImageMessages[assistantImageMessages.length - 1] : null);
+  const [drawingEvidence,setDrawingEvidence]=useState<ChatDrawingEvidence|null>(null);
+  const [evidenceError,setEvidenceError]=useState("");
+  const [evidenceLoading,setEvidenceLoading]=useState(false);
+  const [hiddenCadLayers,setHiddenCadLayers]=useState<string[]>([]);
+  useEffect(()=>{
+    setDrawingEvidence(null);setEvidenceError("");setEvidenceLoading(false);setHiddenCadLayers([]);
+    if(!activeMessage?.id||!activeMessage.imageUrl||!session?.access_token)return;
+    const controller=new AbortController();
+    setEvidenceLoading(true);
+    void fetchChatDrawingEvidence(activeMessage.id,session.access_token,controller.signal).then(data=>{
+      if(!controller.signal.aborted)setDrawingEvidence(data);
+    }).catch(error=>{
+      if(!controller.signal.aborted)setEvidenceError(error instanceof Error?error.message:"Drawing evidence unavailable.");
+    }).finally(()=>{if(!controller.signal.aborted)setEvidenceLoading(false);});
+    return()=>controller.abort();
+  },[activeMessage?.id,activeMessage?.imageUrl,session?.access_token,user?.userId]);
+  const currentEvidence=drawingEvidence?.message_id===activeMessage?.id?drawingEvidence:null;
+  const nativeEvidence=currentEvidence?.mode==="native_measured"?currentEvidence:null;
+  const measured=nativeEvidence?.geometry;
+  const nativeBounds=nativeEvidence?.bounds;
+  const [selectedEntityHandle,setSelectedEntityHandle]=useState("");
+  useEffect(()=>{setSelectedEntityHandle("");},[activeMessage?.id]);
+  const isNativePreview=!!nativeBounds&&nativeBounds.length===4&&nativeBounds.every(Number.isFinite)&&nativeBounds[2]>nativeBounds[0]&&nativeBounds[3]>nativeBounds[1];
 
-  const handleExport = async () => {
-    if (!lastImage) return;
-    try {
-      const { downloadDesignFile } = await import("@/lib/api/chat");
-      const fileType = outputFormat.toLowerCase() as 'dxf' | 'dwg';
-      if (fileType !== 'dxf' && fileType !== 'dwg') {
-         alert(`${outputFormat} export is not supported yet.`);
-         return;
-      }
-      const blob = await downloadDesignFile(lastImage, fileType, undefined, session?.access_token);
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `design_${currentSessionId}.${fileType}`;
-      document.body.appendChild(a);
-      a.click();
-      window.URL.revokeObjectURL(url);
-    } catch (e) {
-      console.error(e);
-      alert(`Failed to export ${outputFormat}`);
-    }
+
+
+  const handleRasterExport = async (format:'DXF'|'DWG') => {
+    if(!lastImage||exportBusy||!session?.access_token)return;
+    setExportBusy(true);setActionError("");
+    try{
+      const blob=await downloadDesignFile(lastImage,format==='DXF'?'dxf':'dwg',activeMessage?.content,session.access_token,undefined,activeMessage?.id);
+      const url=URL.createObjectURL(blob), link=document.createElement('a');
+      link.href=url;link.download="design_"+currentSessionId+"."+format.toLowerCase();
+      document.body.appendChild(link);link.click();link.remove();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);
+    }catch(e){setActionError(e instanceof Error?e.message:"Drawing conversion failed.");}
+    finally{setExportBusy(false);}
   };
-
-  const handleDxfExport = async () => {
-    if (!lastImage) return;
-    try {
-      const supabase = createClient();
-      const { data: { session } } = await supabase.auth.getSession();
-      const blob = await downloadDesignFile(lastImage, 'dxf', undefined, session?.access_token);
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `design_${currentSessionId}.dxf`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      window.URL.revokeObjectURL(url);
-    } catch (error) {
-      console.error(error);
-      alert('Failed to export DXF');
-    }
+  const handleExport=()=>void handleRasterExport(outputFormat);
+  const handleDxfExport=()=>void handleRasterExport('DXF');
+  const handleDownloadImage=async()=>{
+    if(!lastImage)return;
+    setActionError("");
+    try{await downloadRasterImage(lastImage);}
+    catch(e){setActionError(e instanceof Error?e.message:"Image download failed.");}
   };
-
-  const handleDownloadImage = async () => {
-    if (!lastImage) return;
-    try {
-        let blob: Blob;
-        try {
-            const response = await fetch(lastImage);
-            if (response.ok) {
-                blob = await response.blob();
-            } else {
-                throw new Error("Direct fetch failed");
-            }
-        } catch (e) {
-            const proxyUrl = `/api/proxy-image?url=${encodeURIComponent(lastImage)}`;
-            const response = await fetch(proxyUrl);
-            if (!response.ok) throw new Error("Proxy fetch failed");
-            blob = await response.blob();
-        }
-
-        const blobUrl = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = blobUrl;
-        link.download = `design-${new Date().getTime()}.png`;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        setTimeout(() => URL.revokeObjectURL(blobUrl), 100);
-    } catch (error) {
-        console.error("Download failed:", error);
-        const link = document.createElement('a');
-        link.href = lastImage;
-        link.target = '_blank';
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-    }
+  const versionIndex=selectedMessageId?assistantImageMessages.findIndex(m=>m.id===selectedMessageId):assistantImageMessages.length-1;
+  const selectVersion=(index:number)=>{
+    if(index<0||index>=assistantImageMessages.length)return;
+    setSelectedMessageId(assistantImageMessages[index].id);setCanvasViewMode('2d');
   };
 
   return (
@@ -434,28 +366,28 @@ export default function WorkspaceLayout() {
           </Link>
 
           <nav className="workspace-crumbs" aria-label="Breadcrumb">
-            <Link href="/projects" className="crumb-link">Projects</Link>
+            <Link href="/workspace/projects" className="crumb-link">Projects</Link>
             <span className="crumb-sep">/</span>
             <span className="crumb-current">
               {currentSession?.title || 'Untitled Session'}
-              <span className="save-pill" title="Auto-saved">
-                <span className="save-dot"></span> {currentSession ? 'SAVED' : 'DRAFT'}
+              <span className="save-pill" title="Saved session record">
+                <span className="save-dot"></span> {currentSession ? 'SESSION' : 'DRAFT'}
               </span>
             </span>
           </nav>
         </div>
 
         <div className="workspace-topbar-right">
-          <button className="workspace-icon-btn" title="Undo (⌘Z)" aria-label="Undo">
+          <button className="workspace-icon-btn" title="Preview previous saved image" aria-label="Previous image version" disabled={versionIndex<=0} onClick={()=>selectVersion(versionIndex-1)}>
             <Undo2 className="w-4 h-4" />
           </button>
-          <button className="workspace-icon-btn" title="Redo (⌘⇧Z)" aria-label="Redo">
+          <button className="workspace-icon-btn" title="Preview next saved image" aria-label="Next image version" disabled={versionIndex<0||versionIndex>=assistantImageMessages.length-1} onClick={()=>selectVersion(versionIndex+1)}>
             <Redo2 className="w-4 h-4" />
           </button>
           <button 
             className="workspace-icon-btn" 
-            title="Comment" 
-            aria-label="Comment"
+            title="Open review workflows" 
+            aria-label="Open review workflows"
             onClick={() => setIsCommentSidebarOpen(true)}
           >
             <MessageCircle className="w-4 h-4" />
@@ -482,11 +414,11 @@ export default function WorkspaceLayout() {
           <button 
             className={`workspace-export-btn ${!lastImage ? 'opacity-50 cursor-not-allowed' : ''}`}
             onClick={handleExport}
-            disabled={!lastImage}
-            title={`Export ${outputFormat}`}
+            disabled={!lastImage||exportBusy}
+            title={`Convert image to ${outputFormat}`}
           >
             <Download className="w-3.5 h-3.5" />
-            {outputFormat}
+            {exportBusy?"Converting…":outputFormat}
           </button>
 
           {/* Account Avatar + Dropdown */}
@@ -556,11 +488,11 @@ export default function WorkspaceLayout() {
           <button className="workspace-new-chat-btn" onClick={createNewChat}>
             <Plus className="w-3.5 h-3.5" />
             New design
-            <span className="kbd">⌘N</span>
+            
           </button>
           <div className="workspace-rail-search">
             <Search className="w-3.5 h-3.5" />
-            <input type="search" placeholder="Search designs…" aria-label="Search designs" />
+            <input type="search" placeholder="Search designs…" aria-label="Search designs" value={designSearch} onChange={e=>setDesignSearch(e.target.value)} />
           </div>
         </div>
 
@@ -570,11 +502,11 @@ export default function WorkspaceLayout() {
             const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
             const yesterdayStart = new Date(todayStart.getTime() - 86400000);
             const groups: { label: string; items: typeof sessions }[] = [
-              { label: 'Today', items: sessions.filter(s => new Date(s.updated_at) >= todayStart) },
-              { label: 'Yesterday', items: sessions.filter(s => { const d = new Date(s.updated_at); return d >= yesterdayStart && d < todayStart; }) },
-              { label: 'Earlier', items: sessions.filter(s => new Date(s.updated_at) < yesterdayStart) },
+              { label: 'Today', items: filteredSessions.filter(s => new Date(s.updated_at) >= todayStart) },
+              { label: 'Yesterday', items: filteredSessions.filter(s => { const d = new Date(s.updated_at); return d >= yesterdayStart && d < todayStart; }) },
+              { label: 'Earlier', items: filteredSessions.filter(s => new Date(s.updated_at) < yesterdayStart) },
             ].filter(g => g.items.length > 0);
-            if (groups.length === 0) groups.push({ label: 'Recent', items: sessions });
+            if (groups.length === 0) return <p className="px-3 text-xs text-gray-400">{designSearch ? 'No matching designs' : 'No saved designs'}</p>;
             return groups.map(group => (
               <React.Fragment key={group.label}>
                 <div className="workspace-rail-group-label">{group.label} <span className="count">{group.items.length}</span></div>
@@ -589,7 +521,7 @@ export default function WorkspaceLayout() {
                       <button
                         className="workspace-chat-item-delete"
                         title="Delete session"
-                        onClick={(e) => { e.stopPropagation(); deleteSession(sess.id); }}
+                        onClick={(e) => { e.stopPropagation(); if(window.confirm('Delete this saved design session?')) void deleteSession(sess.id); }}
                         aria-label="Delete session"
                       >
                         <Trash2 size={12} />
@@ -639,19 +571,12 @@ export default function WorkspaceLayout() {
               >
                 <LayoutGrid className="w-4 h-4" />
               </button>
-              <button 
-                className={`workspace-tool-btn ${canvasViewMode === '3d' ? 'active' : ''}`} 
-                onClick={() => setCanvasViewMode('3d')}
-                title="3D Isometric" 
-                aria-label="3D Isometric"
-              >
-                <Box className="w-4 h-4" />
-              </button>
+              <Link className="workspace-tool-btn" href="/workspace/models" title="Open IFC 3D viewer" aria-label="Open IFC 3D viewer"><Box className="w-4 h-4"/></Link>
               <button 
                 className={`workspace-tool-btn ${canvasViewMode === 'code' ? 'active' : ''}`} 
                 onClick={() => setCanvasViewMode('code')}
-                title="Code overlay" 
-                aria-label="Code overlay"
+                title="Saved message details" 
+                aria-label="Saved message details"
               >
                 <Code2 className="w-4 h-4" />
               </button>
@@ -668,15 +593,15 @@ export default function WorkspaceLayout() {
               <button 
                 className={`workspace-tool-btn ${activeTab === 'layers' ? 'active' : ''}`} 
                 onClick={() => setActiveTab('layers')}
-                title="Toggle Layers" 
-                aria-label="Toggle Layers"
+                title="Drawing layer information" 
+                aria-label="Drawing layer information"
               >
                 <LayoutGrid className="w-4 h-4 opacity-70" />
               </button>
               <button className="workspace-tool-btn" title="Download Image" aria-label="Download Image" onClick={handleDownloadImage} disabled={!lastImage}>
                 <ImageIcon className="w-4 h-4" />
               </button>
-              <button className="workspace-tool-btn" title="Export DXF" aria-label="Export DXF" onClick={handleDxfExport} disabled={!lastImage}>
+              <button className="workspace-tool-btn" title="Export DXF" aria-label="Export DXF" onClick={handleDxfExport} disabled={!lastImage||exportBusy}>
                 <Download className="w-4 h-4" />
               </button>
               <button 
@@ -691,9 +616,9 @@ export default function WorkspaceLayout() {
           </div>
 
           <div className="workspace-zoom-pill" role="group" aria-label="Zoom">
-            <button title="Zoom out" aria-label="Zoom out">−</button>
-            <span className="zoom-val">100%</span>
-            <button title="Zoom in" aria-label="Zoom in">+</button>
+            <button title="Zoom out" aria-label="Zoom out" disabled={!lastImage||canvasViewMode!=='2d'||zoom<=50} onClick={()=>setZoom(z=>Math.max(50,z-25))}>−</button>
+            <span className="zoom-val">{zoom}%</span>
+            <button title="Zoom in" aria-label="Zoom in" disabled={!lastImage||canvasViewMode!=='2d'||zoom>=200} onClick={()=>setZoom(z=>Math.min(200,z+25))}>+</button>
           </div>
         </div>
 
@@ -706,21 +631,21 @@ export default function WorkspaceLayout() {
                 NEW DESIGN
               </div>
               <h1 className="workspace-empty-h1">What do you want to draw today?</h1>
-              <p className="workspace-empty-sub">Speak or type a brief. Krafzen will produce production-ready CAD with code-compliant dimensions.</p>
+              <p className="workspace-empty-sub">Speak or type a design brief. AI previews require review; use the CAD Room for measured geometry and Compliance for traceable checks.</p>
               <div className="workspace-empty-grid">
-                <button className="workspace-empty-card" onClick={() => setInputValue("draw 12×10 kitchen")}>
+                <button className="workspace-empty-card" onClick={() => setInputValue("draw a 12 ft × 10 ft kitchen")}>
                   <div className="ec-cmd">$ draw 12×10 kitchen</div>
                   <div className="ec-text">with a door on the right and a window over the sink</div>
                 </button>
-                <button className="workspace-empty-card" onClick={() => setInputValue("create 15×12 bedroom")}>
+                <button className="workspace-empty-card" onClick={() => setInputValue("create a 15 ft × 12 ft bedroom")}>
                   <div className="ec-cmd">$ create 15×12 bedroom</div>
                   <div className="ec-text">with two windows and a closet on the south wall</div>
                 </button>
-                <button className="workspace-empty-card" onClick={() => setInputValue("draw 10×8 bathroom")}>
+                <button className="workspace-empty-card" onClick={() => setInputValue("draw a 10 ft × 8 ft bathroom")}>
                   <div className="ec-cmd">$ draw 10×8 bathroom</div>
-                  <div className="ec-text">with door on left, full ADA-compliant turning radius</div>
+                  <div className="ec-text">with a door on the left; review accessibility separately</div>
                 </button>
-                <button className="workspace-empty-card" onClick={() => setInputValue("draw 12×10 garage")}>
+                <button className="workspace-empty-card" onClick={() => setInputValue("draw a 12 ft × 10 ft garage")}>
                   <div className="ec-cmd">$ draw 12×10 garage</div>
                   <div className="ec-text">single-car with overhead door and side access</div>
                 </button>
@@ -910,7 +835,7 @@ export default function WorkspaceLayout() {
                                   const { data: { session } } = await supabase.auth.getSession();
                                   const token = session?.access_token;
 
-                                  const blob = await downloadDxf(message.imageUrl!, message.content, token);
+                                  const blob = await downloadDxf(message.imageUrl!, message.content, token,message.id);
                                   const url = window.URL.createObjectURL(blob);
                                   const link = document.createElement('a');
                                   link.href = url;
@@ -954,7 +879,9 @@ export default function WorkspaceLayout() {
                                     message.imageUrl!,
                                     'dwg',
                                     message.content,
-                                    token
+                                    token,
+                                    undefined,
+                                    message.id
                                   );
                                   const url = window.URL.createObjectURL(blob);
                                   const link = document.createElement('a');
@@ -1033,56 +960,33 @@ export default function WorkspaceLayout() {
                 {lastImage ? (
                   <>
                     {canvasViewMode === '2d' && (
-                      <img src={lastImage} alt="Generated Design" className="workspace-drawing-svg" style={{ objectFit: 'contain' }} />
-                    )}
-                    {canvasViewMode === '3d' && (
-                      <div style={{ perspective: '1000px', width: '100%', height: '100%', display: 'grid', placeItems: 'center' }}>
-                        <img 
-                          src={lastImage} 
-                          alt="3D Perspective" 
-                          className="workspace-drawing-svg" 
-                          style={{ 
-                            objectFit: 'contain', 
-                            transform: 'rotateX(45deg) rotateZ(-45deg) scale(0.8)',
-                            boxShadow: '20px 20px 50px rgba(0,0,0,0.5)',
-                            transition: 'transform 0.5s cubic-bezier(0.4, 0, 0.2, 1)'
-                          }} 
-                        />
-                      </div>
+                      isNativePreview&&nativeBounds&&nativeEvidence?(
+                        <svg role="img" aria-label="Native measured CAD drawing" className="workspace-drawing-svg" viewBox={`${nativeBounds[0]} ${-nativeBounds[3]} ${nativeBounds[2]-nativeBounds[0]} ${nativeBounds[3]-nativeBounds[1]}`} style={{transform:`scale(${zoom/100})`,background:"#081522"}}>
+                          {nativeEvidence.layers.filter(l=>!hiddenCadLayers.includes(l.name)).map(layer=><g key={layer.name} data-cad-layer={layer.name} stroke={layer.name==="DOORS"?"#86efac":layer.name==="WINDOWS"?"#93c5fd":"#67e8f9"} fill="none" strokeWidth={Math.max(nativeBounds[2]-nativeBounds[0],nativeBounds[3]-nativeBounds[1])/350}>
+                            {layer.shapes?.map((shape,i)=><g key={shape.handle||i} data-entity-handle={shape.handle} onClick={()=>setSelectedEntityHandle(shape.handle||"")} stroke={selectedEntityHandle&&selectedEntityHandle===shape.handle?"#fbbf24":undefined} style={{cursor:shape.handle?"crosshair":undefined}}>{shape.kind==="poly"?(shape.closed?<polygon key={shape.handle||i} points={shape.points.map(p=>p[0]+","+(-p[1])).join(" ")}/>:<polyline key={shape.handle||i} points={shape.points.map(p=>p[0]+","+(-p[1])).join(" ")}/>):shape.kind==="circle"?<circle key={shape.handle||i} cx={shape.center[0]} cy={-shape.center[1]} r={shape.radius}/>:<text key={shape.handle||i} x={shape.point[0]} y={-shape.point[1]} fontSize={shape.height} transform={`rotate(${-shape.rotation} ${shape.point[0]} ${-shape.point[1]})`} stroke="none" fill="#cbd5e1">{shape.text}</text>}</g>)}
+                          </g>)}
+                        </svg>
+                      ):<img src={lastImage} alt="Generated raster design preview" className="workspace-drawing-svg" style={{objectFit:'contain',transform:`scale(${zoom/100})`}} />
                     )}
                     {canvasViewMode === 'code' && (
-                      <div className="w-full h-full p-6 flex flex-col font-mono text-[10px] text-cyan-400/80 overflow-hidden">
-                        <div className="mb-4 border-b border-cyan-400/20 pb-2 flex justify-between">
-                          <span>{"// DESIGN_ENTITY_DATA_STREAM"}</span>
-                          <span className="animate-pulse">REC</span>
-                        </div>
-                        <div className="flex-1 space-y-1">
-                          <p>OBJECT: FLOOR_PLAN_V2</p>
-                          <p>BOUNDS: {projectMetadata.location || "12'x10'"}</p>
-                          <p>ENTITIES: 24</p>
-                          <p>LAYERS: WALLS, WINDOWS, DOORS, APPLIANCES</p>
-                          <p className="mt-4 text-white/40">Fetching geometric primitives...</p>
-                          <div className="grid grid-cols-2 gap-2 mt-2 opacity-50">
-                            <div className="border border-white/5 p-2 rounded">LINE (0,0) (12,0)</div>
-                            <div className="border border-white/5 p-2 rounded">LINE (12,0) (12,10)</div>
-                            <div className="border border-white/5 p-2 rounded">LINE (12,10) (0,10)</div>
-                            <div className="border border-white/5 p-2 rounded">LINE (0,10) (0,0)</div>
-                          </div>
-                          <p className="mt-4 text-cyan-400">READY FOR DXF EXPORT</p>
-                        </div>
+                      <div className="w-full h-full p-6 overflow-auto text-sm text-gray-200 space-y-3">
+                        <h2 className="font-semibold">Saved design message</h2>
+                        <p className="whitespace-pre-wrap break-words">{activeMessage?.content||"No saved message text."}</p>
+                        <p>{nativeEvidence?nativeEvidence.limitations:"Source: generated raster. No verified entity coordinates, layer inventory or measured dimensions."}</p>
+                        <Link className="underline" href="/workspace/cad">Open measured CAD tools</Link>
                       </div>
                     )}
                   </>
                 ) : (
                   <div className="flex flex-col items-center gap-4 text-white/40">
                     <LayoutGrid className="w-12 h-12" />
-                    <p className="text-sm font-medium">Design in progress...</p>
+                    <p className="text-sm font-medium">{isLoading?'Generating…':'No generated drawing for this design. Switch to chat to read messages.'}</p>
                   </div>
                 )}
               </div>
 
               {/* Floating Feedback Overlay in 2D/3D Mode */}
-              {(canvasViewMode === '2d' || canvasViewMode === '3d') && activeMessage && (
+              {canvasViewMode === '2d' && activeMessage && (
                 <div 
                   className="absolute top-4 right-4 flex items-center gap-1.5 z-20 bg-zinc-950/85 backdrop-blur-sm border border-white/15 p-1 rounded-md shadow-lg"
                   onClick={(e) => e.stopPropagation()}
@@ -1244,14 +1148,14 @@ export default function WorkspaceLayout() {
 
         <div className="workspace-canvas-footer">
           <div className="stats">
-            <span>Area: <strong>{lastImage ? '120 sqft' : '--'}</strong></span>
-            <span>Perimeter: <strong>{lastImage ? '44 ft' : '--'}</strong></span>
-            <span>Walls: <strong>{lastImage ? '4 · 6" stud' : '--'}</strong></span>
-            <span>Openings: <strong>{lastImage ? '1 door · 1 window' : '--'}</strong></span>
+            <span>Area: <strong>{typeof measured?.interior_clear_area_m2==='number'?measured.interior_clear_area_m2.toFixed(2)+' m² clear':lastImage?'Not measured':'--'}</strong></span>
+            <span>Perimeter: <strong>{measured?.exterior_width_m!==undefined&&measured.exterior_length_m!==undefined?(2*(measured.exterior_width_m+measured.exterior_length_m)).toFixed(2)+' m exterior':lastImage?'Not measured':'--'}</strong></span>
+            <span>Walls: <strong>{measured?.wall_thickness_m!==undefined?measured.wall_thickness_m.toFixed(3)+' m thick':lastImage?'Not verified':'--'}</strong></span>
+            <span>Openings: <strong>{measured?.openings?measured.openings.length+' specified':lastImage?'Not verified':'--'}</strong></span>
           </div>
           <div className="compliance">
             <span className="dot"></span>
-            {chatJurisdiction === 'US_IRC_BASELINE' ? 'IRC 2024' : 'Standard'} · 0 conflicts · 0 warnings
+            {activeMessage?.compliance ? 'Screening only · '+activeMessage.compliance.status_label : 'Compliance not established'}
           </div>
         </div>
 
@@ -1282,228 +1186,52 @@ export default function WorkspaceLayout() {
 
         <div className="workspace-right-scroll custom-scrollbar">
           {activeTab === 'parameters' && (
-            <>
-              <div className="workspace-param-group">
-                <div className="workspace-param-group-head">
-                  <span className="workspace-param-group-title">Project</span>
-                  <span 
-                    className="workspace-param-group-tag"
-                    style={{ cursor: 'pointer', userSelect: 'none' }}
-                    onClick={() => setIsAutoProject(!isAutoProject)}
-                  >
-                    {isAutoProject ? 'AUTO' : 'MANUAL'}
-                  </span>
-                </div>
-                <div className="workspace-param-row">
-                  <span className="workspace-param-label">Project</span>
-                  <input 
-                    type="text"
-                    className="workspace-param-input"
-                    value={projectMetadata.projectName}
-                    onChange={(e) => {
-                      setProjectMetadata({ ...projectMetadata, projectName: e.target.value });
-                      setIsAutoProject(false);
-                    }}
-                    placeholder="Enter name..."
-                  />
-                </div>
-                <div className="workspace-param-row">
-                  <span className="workspace-param-label">Location</span>
-                  <input 
-                    type="text"
-                    className="workspace-param-input"
-                    value={projectMetadata.location}
-                    onChange={(e) => {
-                      setProjectMetadata({ ...projectMetadata, location: e.target.value });
-                      setIsAutoProject(false);
-                    }}
-                    placeholder="Enter location..."
-                  />
-                </div>
-                <div className="workspace-param-row">
-                  <span className="workspace-param-label">Climate zone</span>
-                  <input 
-                    type="text"
-                    className="workspace-param-input"
-                    value={projectMetadata.climateZone}
-                    onChange={(e) => {
-                      setProjectMetadata({ ...projectMetadata, climateZone: e.target.value });
-                      setIsAutoProject(false);
-                    }}
-                    placeholder="Enter zone..."
-                  />
-                </div>
+            <div className="workspace-param-group space-y-3 text-sm">
+              <div className="workspace-param-group-head"><span className="workspace-param-group-title">Design settings</span></div>
+              <p>Saved design: {currentSession?.title||"New design"}</p>
+              <p className="text-xs text-gray-400">State explicit units and design requirements in your prompt. Project metadata, scale and measured geometry are managed in the linked project and CAD tools.</p>
+              <Link className="underline" href="/workspace/projects">Manage projects</Link>
+              <p className="text-xs text-gray-400">Measured CAD in this workspace: <code>room Kitchen width 12 ft length 10 ft wall 200 mm; door south at 1 m width 900 mm</code>. Select the saved drawing and type <code>/edit set width to 6 m</code> to save a revision.</p>
+              <p className="text-xs text-gray-400">Ask about a file already saved in this project: <code>/drawing inspect "plan.dxf"</code> or <code>/model count IfcWall in "model.ifc"</code>. Use the exact filename; answers cite the stored source and its revision.</p>
+              <p className="text-xs text-gray-400">Open an existing imported DXF: <code>/open "plan.dxf"</code>. Add a note: <code>/entity text "Review required" at 1 1 height 0.2 drawing units layer "NOTES"</code>. The original file stays unchanged.</p>
+              <details className="text-xs text-gray-400">
+                <summary className="cursor-pointer">More native drawing commands (explicit drawing units)</summary>
+                <p><code>/entity rectangle from 0 0 to 4 3 drawing units layer "GEOMETRY"</code></p>
+                <p><code>/entity arc at 2 2 radius 1 from 45 to 135 degrees drawing units layer "ARCS"</code></p>
+                <p><code>/entity polyline closed from 0 0 to 3 0 to 1 2 drawing units layer "GEOMETRY"</code></p>
+                <p>Select a line handle before using <code>/entity offset line HANDLE by 0.5 drawing units</code> or <code>/entity set line HANDLE from 0 0 to 5 0 drawing units</code>. Positive offset is left of the directed line.</p>
+                <p>Select a text handle before using <code>/entity replace text HANDLE with "Revised"</code>. These operations create new saved revisions and do not certify engineering accuracy.</p>
+              </details>
+              <p className="text-xs text-gray-400">Multi-room CAD: <code>layout Office; room A at x 0 m y 0 m width 5 m length 4 m wall 200 mm; room B at x 5 m y 0 m width 4 m length 4 m wall 200 mm</code>. Select the layout and enter <code>/ifc height 2.8 m</code> to save an IFC model in BIM Models.</p>
+              <p className="text-xs text-gray-400">Concept IFC components: select a measured layout and enter <code>/ifc height 2.8 m; walls; column C1 at x 1 m y 1 m z 0 m width 300 mm length 300 mm height 2.8 m; pipe P1 from x 0 m y 1 m z 2 m along +x length 4 m diameter 50 mm wall 2 mm</code>. Beam and slab use the column syntax; duct uses width, height and wall instead of diameter. These are explicitly positioned solids, not engineered structural or MEP designs.</p>
+              <p className="text-xs text-gray-400">Engineering calculations with explicit assumptions: <code>/calc beam span 6 m udl 10 kN/m E 200 GPa I 0.0003 m4</code> or <code>/calc pipe length 20 m inside diameter 50 mm flow 1 L/s density 998 kg/m3 darcy 0.02</code>. For rectangular ducts use <code>/calc duct length 10 m inside width 400 mm height 200 mm flow 200 L/s density 1.2 kg/m3 darcy 0.02</code>. Results are limited concept calculations and require qualified review.</p>
+              <div className="workspace-param-label">Raster conversion format</div>
+              <div className="workspace-seg" role="group" aria-label="Raster conversion format">
+                {(['DXF','DWG'] as const).map(format=><button key={format} type="button" className={`workspace-seg-btn ${outputFormat===format?'active':''}`} aria-pressed={outputFormat===format} onClick={()=>setOutputFormat(format)}>{format}</button>)}
               </div>
-
-              <div className="workspace-param-group">
-                <div className="workspace-param-group-head"><span className="workspace-param-group-title">Units &amp; Format</span></div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                  <div>
-                    <div className="workspace-param-label" style={{ marginBottom: '6px' }}>Units</div>
-                    <div className="workspace-seg" role="group">
-                      <button 
-                        className={`workspace-seg-btn ${units === 'Imperial' ? 'active' : ''}`}
-                        onClick={() => setUnits('Imperial')}
-                      >
-                        Imperial
-                      </button>
-                      <button 
-                        className={`workspace-seg-btn ${units === 'Metric' ? 'active' : ''}`}
-                        onClick={() => setUnits('Metric')}
-                      >
-                        Metric
-                      </button>
-                    </div>
-                  </div>
-                  <div>
-                    <div className="workspace-param-label" style={{ marginBottom: '6px' }}>Output format</div>
-                    <div className="workspace-seg" role="group">
-                      <button 
-                        className={`workspace-seg-btn ${outputFormat === 'DWG' ? 'active' : ''}`}
-                        onClick={() => setOutputFormat('DWG')}
-                      >
-                        DWG
-                      </button>
-                      <button 
-                        className={`workspace-seg-btn ${outputFormat === 'DXF' ? 'active' : ''}`}
-                        onClick={() => setOutputFormat('DXF')}
-                      >
-                        DXF
-                      </button>
-                      <button 
-                        className={`workspace-seg-btn ${outputFormat === 'RVT' ? 'active' : ''}`}
-                        onClick={() => setOutputFormat('RVT')}
-                      >
-                        RVT
-                      </button>
-                    </div>
-                  </div>
-                  <div className="workspace-param-row">
-                    <span className="workspace-param-label">Drawing scale</span>
-                    <Select value={drawingScale} onValueChange={setDrawingScale}>
-                      <SelectTrigger className="w-[140px] h-8 bg-zinc-900/50 border-white/10 text-gray-200 font-mono text-[11px] rounded-md focus:ring-1 focus:ring-cyan-400/50">
-                        <SelectValue placeholder="Select scale" />
-                      </SelectTrigger>
-                      <SelectContent className="bg-zinc-900 border-white/10 text-gray-100">
-                        <SelectItem value="1/4&quot; = 1&apos;-0&quot;" className="text-[11px] font-mono">1/4&quot; = 1&apos;-0&quot;</SelectItem>
-                        <SelectItem value="1/2&quot; = 1&apos;-0&quot;" className="text-[11px] font-mono">1/2&quot; = 1&apos;-0&quot;</SelectItem>
-                        <SelectItem value="1/8&quot; = 1&apos;-0&quot;" className="text-[11px] font-mono">1/8&quot; = 1&apos;-0&quot;</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                </div>
-              </div>
-
-              <div className="workspace-param-group">
-                <div className="workspace-param-group-head">
-                  <span className="workspace-param-group-title">Code Compliance</span>
-                  <span className="workspace-param-group-tag">{chatJurisdiction === 'US_IRC_BASELINE' ? 'IRC 2024' : 'Standard'}</span>
-                </div>
-                <div className="workspace-param-row">
-                  <span className="workspace-param-label">IRC edition</span>
-                  <Select 
-                    value={chatJurisdiction} 
-                    onValueChange={(v) => setChatJurisdiction(v as 'standard' | 'US_IRC_BASELINE')}
-                  >
-                    <SelectTrigger className="w-[140px] h-8 bg-zinc-900/50 border-white/10 text-gray-200 font-mono text-[11px] rounded-md focus:ring-1 focus:ring-cyan-400/50">
-                      <SelectValue placeholder="Select edition" />
-                    </SelectTrigger>
-                    <SelectContent className="bg-zinc-900 border-white/10 text-gray-100">
-                      <SelectItem value="standard" className="text-[11px] font-mono">Standard</SelectItem>
-                      <SelectItem value="US_IRC_BASELINE" className="text-[11px] font-mono">IRC 2024</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="workspace-param-row">
-                  <span className="workspace-param-label">ADA turning radius</span>
-                  <button 
-                    className={`workspace-toggle ${complianceToggles.adaRadius ? 'on' : ''}`} 
-                    onClick={() => setComplianceToggles({ ...complianceToggles, adaRadius: !complianceToggles.adaRadius })}
-                    aria-pressed={complianceToggles.adaRadius} 
-                    aria-label="ADA turning radius"
-                  ></button>
-                </div>
-                <div className="workspace-param-row">
-                  <span className="workspace-param-label">Energy code (IECC)</span>
-                  <button 
-                    className={`workspace-toggle ${complianceToggles.energyCode ? 'on' : ''}`} 
-                    onClick={() => setComplianceToggles({ ...complianceToggles, energyCode: !complianceToggles.energyCode })}
-                    aria-pressed={complianceToggles.energyCode} 
-                    aria-label="IECC energy code"
-                  ></button>
-                </div>
-                <div className="workspace-param-row">
-                  <span className="workspace-param-label">Egress check</span>
-                  <button 
-                    className={`workspace-toggle ${complianceToggles.egressCheck ? 'on' : ''}`} 
-                    onClick={() => setComplianceToggles({ ...complianceToggles, egressCheck: !complianceToggles.egressCheck })}
-                    aria-pressed={complianceToggles.egressCheck} 
-                    aria-label="Egress check"
-                  ></button>
-                </div>
-              </div>
-
-              <div className="workspace-param-group">
-                <div className="workspace-param-group-head"><span className="workspace-param-group-title">Generation</span></div>
-                <div>
-                  <div className="workspace-param-label" style={{ marginBottom: '6px' }}>Quality</div>
-                  <div className="workspace-seg" role="group" aria-label="Generation quality">
-                    {(['Draft', 'Production', 'Iterate'] as const).map((q) => (
-                      <button 
-                        key={q}
-                        className={`workspace-seg-btn ${generationQuality === q ? 'active' : ''}`}
-                        onClick={() => setGenerationQuality(q)}
-                      >
-                        {q}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div className="workspace-param-row" style={{ marginTop: '10px' }}>
-                  <span className="workspace-param-label">Auto-dimension</span>
-                  <button 
-                    className={`workspace-toggle ${complianceToggles.autoDimension ? 'on' : ''}`} 
-                    onClick={() => setComplianceToggles({ ...complianceToggles, autoDimension: !complianceToggles.autoDimension })}
-                    aria-pressed={complianceToggles.autoDimension} 
-                    aria-label="Auto-dimension"
-                  ></button>
-                </div>
-                <div className="workspace-param-row">
-                  <span className="workspace-param-label">Layer separation</span>
-                  <button 
-                    className={`workspace-toggle ${complianceToggles.layerSeparation ? 'on' : ''}`} 
-                    onClick={() => setComplianceToggles({ ...complianceToggles, layerSeparation: !complianceToggles.layerSeparation })}
-                    aria-pressed={complianceToggles.layerSeparation} 
-                    aria-label="Layer separation"
-                  ></button>
-                </div>
-              </div>
-            </>
+              <p className="text-xs text-gray-400">Raster conversion is not independently measured geometry. Native RVT export is unavailable.</p>
+              <Link className="underline block" href="/workspace/exports">Saved drawing exports</Link>
+              <Link className="underline block" href="/workspace/cad">Measured CAD Room</Link>
+              <Link className="underline block" href="/workspace/compliance">Traceable code assessments</Link>
+            </div>
           )}
-
           {activeTab === 'layers' && (
-            <div className="workspace-param-group">
-              <div className="workspace-param-group-head">
-                <span className="workspace-param-group-title">Layers</span>
-                <span className="workspace-param-group-tag">7</span>
-              </div>
-              <div className="space-y-1">
-                {[
-                  { name: 'Walls · A-WALL', color: '#54e3b5' },
-                  { name: 'Doors · A-DOOR', color: '#7eecc7' },
-                  { name: 'Windows · A-GLAZ', color: '#9ff2d6' },
-                  { name: 'Fixtures · A-FIXT', color: '#fbbf24' },
-                  { name: 'Dimensions · A-ANNO-DIMS', color: '#a78bfa' },
-                  { name: 'Grid · A-GRID', color: '#94a3b8' },
-                  { name: 'Text · A-TEXT', color: '#ffffff' },
-                ].map((layer, i) => (
-                  <div key={i} className="workspace-layer-row hover:bg-white/5 px-2 rounded-md transition-colors cursor-pointer group">
-                    <span className="workspace-layer-swatch" style={{ background: layer.color }}></span>
-                    <span className="flex-1">{layer.name}</span>
-                    <div className="w-2 h-2 rounded-full bg-cyan-400 opacity-0 group-hover:opacity-100 transition-opacity"></div>
-                  </div>
-                ))}
-              </div>
+            <div className="workspace-param-group space-y-3 text-sm">
+              <h2 className="font-semibold">Drawing layers</h2>
+              {evidenceLoading&&<p role="status">Reading saved drawing evidence…</p>}
+              {evidenceError&&<p role="alert" className="text-red-300">{evidenceError}</p>}
+              {currentEvidence?.layers.length ? <>
+                <p className="text-xs text-amber-300">{currentEvidence.limitations}</p>
+                {nativeEvidence&&<div className="space-y-1 text-xs">
+                  <p>Drawing units (INSUNITS): {nativeEvidence.insunits??"unspecified"}. Click an entity on the canvas to select its handle.</p>
+                  <label>Selected entity <select className="w-full bg-slate-900 rounded p-1" aria-label="Selected CAD entity" value={selectedEntityHandle} onChange={e=>setSelectedEntityHandle(e.target.value)}><option value="">Choose entity</option>{nativeEvidence.layers.flatMap(l=>(l.shapes||[]).filter(shape=>shape.handle).map(shape=><option key={shape.handle} value={shape.handle}>{shape.handle} · {l.name} · {shape.kind}</option>))}</select></label>
+                  {selectedEntityHandle&&<p>Handle {selectedEntityHandle}. In the existing prompt use <code>/entity copy {selectedEntityHandle} by 1 0 drawing units</code> or <code>/entity delete {selectedEntityHandle}</code> to save a new revision.</p>}
+                </div>}
+
+                <div className="space-y-1" aria-label="Actual export layer inventory">{currentEvidence.layers.map(layer=><div key={layer.name} className="flex justify-between gap-2 text-xs"><label className="flex gap-1 items-center">{nativeEvidence&&<input type="checkbox" aria-label={layer.name} checked={!hiddenCadLayers.includes(layer.name)} onChange={e=>{const checked=e.currentTarget.checked;setHiddenCadLayers(old=>checked?old.filter(n=>n!==layer.name):[...old,layer.name]);}}/>}{layer.name}</label><span>{layer.entity_count} entities</span></div>)}</div>
+              </>:<p>{currentEvidence?.limitations||"Generated images contain pixels, not an independently verified CAD layer inventory. Inspect actual imported or measured CAD geometry."}</p>}
+              <Link href="/workspace/reviews" className="underline">Review source drawings</Link>
+              <Link href="/workspace/models" className="underline block">Inspect IFC geometry</Link>
             </div>
           )}
 
@@ -1541,14 +1269,14 @@ export default function WorkspaceLayout() {
                             onClick={(e) => { e.stopPropagation(); setSelectedMessageId(msg.id); setCanvasViewMode('2d'); }}
                             className={`text-[9px] px-2 py-1 rounded transition-colors ${isActive ? 'bg-cyan-400 text-black font-semibold' : 'bg-cyan-400/10 text-cyan-400 hover:bg-cyan-400/20'}`}
                           >
-                            {isActive ? 'Active' : 'Restore'}
+                            {isActive ? 'Selected' : 'Preview'}
                           </button>
                           <button 
                             type="button"
                             onClick={(e) => { e.stopPropagation(); setSelectedMessageId(msg.id); setCanvasViewMode('code'); }}
                             className="text-[9px] px-2 py-1 rounded bg-white/5 text-gray-400 hover:bg-white/10 transition-colors"
                           >
-                            View Data
+                            Message details
                           </button>
                         </div>
                       </div>
@@ -1561,18 +1289,18 @@ export default function WorkspaceLayout() {
         </div>
 
         <div className="workspace-right-foot">
-          <div className="check-row"><span className="ok">All clearances pass {chatJurisdiction === 'US_IRC_BASELINE' ? 'IRC 2024' : 'Standard'}</span></div>
-          <div className="check-row"><span className="ok">ADA turning radius verified</span></div>
-          <div className="check-row"><span className="ok">Egress path under 75ft</span></div>
+          <div className="check-row">Compliance is not established by a generated drawing.</div>
+          <Link href="/workspace/compliance" className="text-xs underline">Open traceable project compliance assessments</Link>
         </div>
       </aside>
 
+      {actionError&&<p role="alert" className="fixed top-20 left-1/2 -translate-x-1/2 z-50 max-w-md bg-zinc-900 text-red-300 rounded p-3 border border-red-500/30">{actionError} <button type="button" className="underline" onClick={()=>setActionError("")}>Dismiss</button></p>}
       {/* ============ PROMPT BAR ============ */}
       <form 
         className="workspace-prompt-bar" 
         id="promptBar" 
         role="form" 
-        onSubmit={(e) => { e.preventDefault(); handleSendMessage(selectedMsg?.imageUrl || undefined); }}
+        onSubmit={(e) => { e.preventDefault(); if(!isLoading&&!isLoadingMessages&&!transcribing&&!isRecording) {setVoiceDraft(false);handleSendMessage(selectedMsg?.imageUrl || undefined);} }}
       >
         <div className="flex items-center gap-2 mb-2 px-1">
           <span className="text-[10px] text-gray-500 uppercase tracking-wider font-semibold">Jurisdiction</span>
@@ -1589,16 +1317,19 @@ export default function WorkspaceLayout() {
             </SelectContent>
           </Select>
         </div>
+        <AecIntentPreview user={user} text={inputValue}/>
         <div className="workspace-prompt-shell">
           <textarea 
             ref={promptInputRef}
             className="workspace-prompt-input" 
             id="promptInput" 
             rows={1} 
-            placeholder="Iterate on this design... e.g. 'add a kitchen island 6 feet wide'" 
+            placeholder="Describe a design, or type /reference IFC walls to search references" 
             value={inputValue}
             onChange={(e) => setInputValue(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSendMessage(selectedMsg?.imageUrl || undefined); } }}
+            disabled={transcribing||isLoadingMessages}
+            aria-label={voiceDraft?"Review voice transcript; verify every dimension and unit before submitting":"Design prompt"}
+            onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if(!isLoading&&!isLoadingMessages&&!transcribing&&!isRecording) {setVoiceDraft(false);handleSendMessage(selectedMsg?.imageUrl || undefined);} } }}
           />
 
           <div className="workspace-prompt-actions">
@@ -1606,7 +1337,9 @@ export default function WorkspaceLayout() {
               type="button" 
               className={`workspace-mic-btn ${isRecording ? 'recording' : ''}`} 
               onClick={handleMicClick}
-              title="Voice input"
+              disabled={transcribing||isLoadingMessages}
+              aria-label={isRecording?'Stop voice recording':'Voice input'}
+              title={transcribing?'Transcribing…':isRecording?'Stop voice recording':'Voice input (external transcription provider; maximum 55 seconds)'}
             >
               <Mic className="w-4 h-4" />
             </button>
@@ -1614,7 +1347,7 @@ export default function WorkspaceLayout() {
               type="submit" 
               className="workspace-send-btn" 
               title="Send"
-              disabled={!inputValue.trim() || isLoading}
+              disabled={!inputValue.trim() || isLoading || isLoadingMessages || transcribing || isRecording}
             >
               <Send className="w-4 h-4" />
             </button>
@@ -1622,9 +1355,7 @@ export default function WorkspaceLayout() {
         </div>
       </form>
       
-      <div className="workspace-demo-state">
-        DEMO STATE: <span>populated</span>
-      </div>
+
 
       <ShareModal 
         isOpen={isShareModalOpen} 

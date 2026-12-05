@@ -36,7 +36,11 @@ class ExportFormat(str, Enum):
     DXF = "dxf"
     IFC = "ifc"
     DWG = "dwg"
+    PDF = "pdf"
     REVIT_PACKAGE = "revit_package"
+    CSV = "csv"
+    JSON = "json"
+    ZIP = "zip"
 
 
 class ApprovalState(str, Enum):

@@ -21,7 +21,7 @@ COPY docker /tmp/docker-build/
 
 RUN set -eux; \
     apt-get update; \
-    apt-get install -y --no-install-recommends potrace; \
+    apt-get install -y --no-install-recommends potrace tesseract-ocr tesseract-ocr-eng clamav clamav-freshclam; \
     if [ -n "$DWG_ODA_DEB_URL" ]; then \
       /tmp/install_oda_file_converter.sh from-url "$DWG_ODA_DEB_URL"; \
     elif [ -f /tmp/docker-build/oda-file-converter.deb ]; then \
@@ -40,8 +40,8 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
 
-RUN chown -R appuser:appuser /app
+RUN mkdir -p /var/lib/clamav && chown -R appuser:appuser /app /var/lib/clamav
 
 USER appuser
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["sh", "/app/docker/start_backend.sh"]
