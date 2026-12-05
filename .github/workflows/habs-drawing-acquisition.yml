@@ -1,0 +1,26 @@
+name: Independent historical measured drawing acquisition
+on:
+  pull_request:
+    branches: ['fix/**']
+    paths: ['backend/scripts/acquire_habs_drawings.py','.github/workflows/habs-drawing-acquisition.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  acquire:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install requests==2.32.3 beautifulsoup4==4.13.4 Pillow==11.3.0
+      - run: python backend/scripts/acquire_habs_drawings.py --output-dir /tmp/habs-drawings
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: independent-habs-drawing-intake
+          path: /tmp/habs-drawings/
+          retention-days: 14
+          if-no-files-found: error
