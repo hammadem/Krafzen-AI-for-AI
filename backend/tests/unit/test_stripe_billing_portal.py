@@ -17,7 +17,7 @@ async def inline(fn):
 @pytest.mark.asyncio
 async def test_invoices_use_authenticated_database_customer_only():
     fake_invoice = {
-        "id": "in_123", "number": "INV-001", "created": 1760000000,
+        "id": "in_123", "customer": "cus_owned123", "number": "INV-001", "created": 1760000000,
         "status": "paid", "currency": "usd", "amount_due": 14900,
         "amount_paid": 14900,
         "hosted_invoice_url": "https://invoice.stripe.com/i/owned",
@@ -28,11 +28,12 @@ async def test_invoices_use_authenticated_database_customer_only():
         patch.object(payment_routes.subscription_service, "get_subscription",
                      AsyncMock(return_value={"stripe_customer_id": "cus_owned123"})),
         patch.object(payment_routes.stripe.Invoice, "list",
-                     return_value={"data": [fake_invoice]}) as list_invoices,
+                     return_value={"data": [fake_invoice], "has_more": True}) as list_invoices,
         patch.object(payment_routes, "run_in_threadpool", inline),
     ):
         result = await payment_routes.list_customer_invoices(user_data=USER)
     list_invoices.assert_called_once_with(customer="cus_owned123", limit=25)
+    assert result["next_cursor"] == "in_123"
     assert result["invoices"][0]["amount_paid"] == 14900
     assert result["invoices"][0]["hosted_invoice_url"].startswith("https://invoice.stripe.com/")
     assert result["invoices"][0]["invoice_pdf"] is None
@@ -47,7 +48,7 @@ async def test_invoice_history_has_no_result_without_owned_customer():
         patch.object(payment_routes.stripe.Invoice, "list") as list_invoices,
     ):
         result = await payment_routes.list_customer_invoices(user_data=USER)
-    assert result == {"invoices": []}
+    assert result == {"invoices": [], "next_cursor": None}
     list_invoices.assert_not_called()
 
 
@@ -117,3 +118,49 @@ def test_stripe_link_validation_rejects_unsafe_destinations():
         "https://attacker@billing.stripe.com/p/abc",
     ):
         assert payment_routes._verified_stripe_url(raw) is None
+
+
+@pytest.mark.asyncio
+async def test_next_invoice_page_remains_customer_scoped():
+    with (
+        patch.object(payment_routes.settings, "STRIPE_SECRET_KEY", "sk_test_for_tests"),
+        patch.object(payment_routes.subscription_service, "get_subscription",
+                     AsyncMock(return_value={"stripe_customer_id": "cus_owned123"})),
+        patch.object(payment_routes.stripe.Invoice, "list", return_value={
+            "data": [{"id":"in_next", "customer":"cus_owned123"}], "has_more":False,
+        }) as provider,
+        patch.object(payment_routes, "run_in_threadpool", inline),
+    ):
+        result = await payment_routes.list_customer_invoices(user_data=USER, starting_after="in_prev")
+    provider.assert_called_once_with(customer="cus_owned123", limit=25, starting_after="in_prev")
+    assert result["next_cursor"] is None
+    assert result["invoices"][0]["id"] == "in_next"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("response",[
+    {"data":[{"id":"in_foreign","customer":"cus_other"}],"has_more":False},
+    {"data":[{"id":"in_prev","customer":"cus_owned123"}],"has_more":True},
+    {"data":[],"has_more":True},
+    {"data":[],"has_more":"false"},
+])
+async def test_reject_inconsistent_invoice_pages(response):
+    with (
+        patch.object(payment_routes.settings, "STRIPE_SECRET_KEY", "sk_test_for_tests"),
+        patch.object(payment_routes.subscription_service, "get_subscription",
+                     AsyncMock(return_value={"stripe_customer_id": "cus_owned123"})),
+        patch.object(payment_routes.stripe.Invoice, "list", return_value=response),
+        patch.object(payment_routes, "run_in_threadpool", inline),
+    ):
+        with pytest.raises(HTTPException) as exc:
+            await payment_routes.list_customer_invoices(user_data=USER, starting_after="in_prev")
+        assert exc.value.status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_invalid_invoice_cursor_never_calls_provider():
+    with patch.object(payment_routes.stripe.Invoice, "list") as provider:
+        with pytest.raises(HTTPException) as exc:
+            await payment_routes.list_customer_invoices(user_data=USER, starting_after="cus_other")
+        assert exc.value.status_code == 422
+        provider.assert_not_called()
