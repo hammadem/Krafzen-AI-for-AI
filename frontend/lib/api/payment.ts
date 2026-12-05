@@ -145,13 +145,34 @@ export interface StripeInvoice {
 }
 
 export async function getCustomerInvoices(user: User | null): Promise<StripeInvoice[]> {
-    const response = await apiClient("GET", "/api/v1/payments/invoices", user);
-    if (!response.ok || !response.data) {
-        throw new Error(response.error?.message || "Invoice history unavailable");
+    const invoices: StripeInvoice[] = [];
+    const seen = new Set<string>();
+    let cursor: string | null = null;
+    // Bound total requests; never silently present an incomplete history as complete.
+    for (let page = 0; page < 40; page++) {
+        const url: string = "/api/v1/payments/invoices" +
+            (cursor ? `?starting_after=${encodeURIComponent(cursor)}` : "");
+        const response = await apiClient("GET", url, user);
+        if (!response.ok || !response.data) {
+            throw new Error(response.error?.message || "Invoice history unavailable");
+        }
+        const body = response.data as unknown as { invoices?: StripeInvoice[]; next_cursor?: string | null };
+        if (!Array.isArray(body.invoices) || body.invoices.length > 25) {
+            throw new Error("Invalid invoice response");
+        }
+        for (const invoice of body.invoices) {
+            if (!invoice || typeof invoice.id !== "string" || !/^in_[A-Za-z0-9]+$/.test(invoice.id)
+                || seen.has(invoice.id)) throw new Error("Invalid or repeated invoice");
+            seen.add(invoice.id);
+            invoices.push(invoice);
+        }
+        if (body.next_cursor === null) return invoices;
+        if (typeof body.next_cursor !== "string" || !body.invoices.length
+            || body.next_cursor !== body.invoices[body.invoices.length - 1].id
+            || cursor === body.next_cursor) throw new Error("Invalid invoice page cursor");
+        cursor = body.next_cursor;
     }
-    const body = response.data as unknown as { invoices?: StripeInvoice[] };
-    if (!Array.isArray(body.invoices)) throw new Error("Invalid invoice response");
-    return body.invoices;
+    throw new Error("Invoice history exceeds the workspace limit. Open the billing portal for complete history.");
 }
 
 export async function createBillingPortalSession(user: User | null): Promise<string> {
