@@ -2,9 +2,10 @@ import logging
 import os
 import re
 from urllib.parse import urlsplit
+from typing import Annotated
 
 import stripe
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from httpx import HTTPError
 from postgrest.exceptions import APIError
@@ -272,13 +273,14 @@ def _verified_stripe_url(raw: object) -> str | None:
         return None
     try:
         parsed = urlsplit(raw)
+        port = parsed.port
     except ValueError:
         return None
     host = (parsed.hostname or "").lower()
     if (
-        parsed.scheme != "https" or
+        parsed.scheme != "https" or port not in (None, 443) or
         (host != "stripe.com" and not host.endswith(".stripe.com")) or
-        parsed.username or parsed.password
+        parsed.username is not None or parsed.password is not None
     ):
         return None
     return raw
@@ -296,20 +298,38 @@ async def _owned_stripe_customer(user_id: str) -> str | None:
 
 
 @router.get("/payments/invoices")
-async def list_customer_invoices(user_data: dict = Depends(require_auth)):
-    """List actual provider invoices for this authenticated account only."""
+async def list_customer_invoices(
+    user_data: dict = Depends(require_auth),
+    starting_after: Annotated[str | None, Query(pattern=r"^in_[A-Za-z0-9]+$", max_length=128)] = None,
+):
+    """List a bounded page of actual invoices belonging to the authenticated account."""
+    if starting_after is not None and not re.fullmatch(r"in_[A-Za-z0-9]{1,125}", starting_after):
+        raise HTTPException(status_code=422, detail="Invalid invoice cursor")
     if not settings.STRIPE_SECRET_KEY:
         raise HTTPException(status_code=503, detail="Stripe billing is not configured")
     try:
         customer = await _owned_stripe_customer(user_data["user_id"])
         if not customer:
-            return {"invoices": []}
-        provider = await run_in_threadpool(
-            lambda: stripe.Invoice.list(customer=customer, limit=25)
-        )
-        data = provider.get("data") or []
+            return {"invoices": [], "next_cursor": None}
+        options = {"customer": customer, "limit": 25}
+        if starting_after is not None:
+            options["starting_after"] = starting_after
+        provider = await run_in_threadpool(lambda: stripe.Invoice.list(**options))
+        data = provider.get("data")
+        has_more = provider.get("has_more")
+        if not isinstance(data, list) or len(data) > 25 or type(has_more) is not bool:
+            raise RuntimeError("Invalid invoice page")
+        if has_more and not data:
+            raise RuntimeError("Empty nonfinal invoice page")
         invoices = []
+        seen = set()
         for item in data:
+            invoice_id = item.get("id")
+            if (item.get("customer") != customer or not isinstance(invoice_id, str)
+                or not re.fullmatch(r"in_[A-Za-z0-9]{1,125}", invoice_id)
+                or invoice_id in seen or invoice_id == starting_after):
+                raise RuntimeError("Invoice page identity mismatch")
+            seen.add(invoice_id)
             invoices.append({
                 "id": item.get("id"),
                 "number": item.get("number"),
@@ -321,7 +341,7 @@ async def list_customer_invoices(user_data: dict = Depends(require_auth)):
                 "hosted_invoice_url": _verified_stripe_url(item.get("hosted_invoice_url")),
                 "invoice_pdf": _verified_stripe_url(item.get("invoice_pdf")),
             })
-        return {"invoices": invoices}
+        return {"invoices": invoices, "next_cursor": invoices[-1]["id"] if has_more else None}
     except HTTPException:
         raise
     except Exception as exc:
